@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import Script from "next/script";
 import { siteDescription, siteTitle, siteUrl } from "@/lib/site";
 import "./globals.css";
 
@@ -52,6 +53,14 @@ export default function RootLayout({
     <html lang="pt-BR">
       <body className={jakarta.variable}>
         {children}
+        <Script
+          src="https://vlibras.gov.br/app/vlibras-plugin.js"
+          strategy="afterInteractive"
+        />
+        <Script
+          src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js"
+          strategy="afterInteractive"
+        />
         <noscript>
           <style>{`[data-reveal] { opacity: 1 !important; transform: none !important; } .hero-visual, .hero-visual * { opacity: 1 !important; transform: none !important; }`}</style>
         </noscript>
