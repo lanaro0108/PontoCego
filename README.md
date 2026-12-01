@@ -46,6 +46,61 @@ flowchart TD
   API --> STORAGE["Armazenamento de fotos"]
 ```
 
+### Diagrama entidade-relacionamento (DER)
+
+O diagrama representa o schema Supabase usado pelo aplicativo mobile, definido em [`mobile/supabase/schema.sql`](mobile/supabase/schema.sql). `auth.users` é gerenciada pelo Supabase Auth; as demais entidades pertencem ao schema `public` e usam o prefixo `ponto_cego_`.
+
+```mermaid
+erDiagram
+  SUPABASE_AUTH_USERS {
+    uuid id PK
+  }
+  PONTO_CEGO_ORGANIZATIONS {
+    text id PK
+    text name
+  }
+  PONTO_CEGO_PROFILES {
+    uuid id PK, FK
+    text name
+    text email
+    text organization_id FK
+  }
+  PONTO_CEGO_LOCATIONS {
+    uuid id PK
+    text organization_id FK
+    text block
+    text room
+  }
+  PONTO_CEGO_REPORTS {
+    uuid id PK
+    text organization_id FK
+    uuid author_id FK
+    uuid location_id FK
+    text title
+    text description
+    text category
+    text status
+    timestamptz created_at
+    text photo_path
+    jsonb updates
+  }
+  PONTO_CEGO_ACCESSIBILITY_PREFERENCES {
+    uuid user_id PK, FK
+    boolean high_contrast
+    boolean reduce_motion
+  }
+
+  SUPABASE_AUTH_USERS ||--o| PONTO_CEGO_PROFILES : "autentica"
+  PONTO_CEGO_ORGANIZATIONS ||--o{ PONTO_CEGO_PROFILES : "associa"
+  PONTO_CEGO_ORGANIZATIONS ||--o{ PONTO_CEGO_LOCATIONS : "contém"
+  PONTO_CEGO_ORGANIZATIONS ||--o{ PONTO_CEGO_REPORTS : "isola"
+  PONTO_CEGO_PROFILES ||--o{ PONTO_CEGO_REPORTS : "registra"
+  PONTO_CEGO_LOCATIONS ||--o{ PONTO_CEGO_REPORTS : "recebe"
+  PONTO_CEGO_PROFILES ||--o| PONTO_CEGO_ACCESSIBILITY_PREFERENCES : "configura"
+```
+
+`category` aceita `mobility`, `signage`, `access`, `communication` ou `other`; `status` aceita `open`, `review`, `progress` ou `resolved`. O histórico de atualizações fica em `updates` (`jsonb`), e `photo_path` guarda o caminho no bucket privado `ponto-cego-report-photos`.
+
 A API será responsável pela autenticação, validação e autorização. O banco relacionará usuários, ocorrências e ambientes a uma **organização** desde o início.
 
 ## Escopo realista de seis semanas
