@@ -2,7 +2,7 @@
 
 <img src="assets/branding/png/logo-horizontal-light.png" width="680" alt="Ponto Cego — olho sobre marcador de localização" />
 
-### Tornando visíveis as barreiras que passam despercebidas.
+### Tornando visíveis as barreiras que passam despercebidas
 
 **Plataforma colaborativa de identificação e gestão de barreiras de acessibilidade.**
 
