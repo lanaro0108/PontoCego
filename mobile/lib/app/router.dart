@@ -2,13 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../core/widgets/shared.dart';
+import '../features/admin/admin_screen.dart';
 import '../features/auth/auth_screen.dart';
 import '../features/home/home_screen.dart';
 import '../features/locations/locations_screen.dart';
+import '../features/partner/partner_workspace_screen.dart';
 import '../features/profile/profile_screen.dart';
+import '../features/ranking/ranking_screen.dart';
 import '../features/reports/new_report_screen.dart';
 import '../features/reports/report_detail_screen.dart';
 import '../features/reports/reports_screen.dart';
+import '../features/rewards/rewards_screen.dart';
 import 'app_controller.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -86,6 +90,14 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
+                path: '/rewards',
+                builder: (context, state) => const RewardsScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
                 path: '/mine',
                 builder: (context, state) => const ReportsScreen(mine: true),
               ),
@@ -113,6 +125,21 @@ final routerProvider = Provider<GoRouter>((ref) {
           state,
           LocationsScreen(selected: state.uri.queryParameters['selected']),
         ),
+      ),
+      GoRoute(
+        path: '/ranking',
+        pageBuilder: (context, state) =>
+            _page(context, state, const RankingScreen()),
+      ),
+      GoRoute(
+        path: '/partner',
+        pageBuilder: (context, state) =>
+            _page(context, state, const PartnerWorkspaceScreen()),
+      ),
+      GoRoute(
+        path: '/admin',
+        pageBuilder: (context, state) =>
+            _page(context, state, const AdminScreen()),
       ),
     ],
   );
@@ -157,6 +184,11 @@ class AppShell extends StatelessWidget {
           icon: Icon(Icons.place_outlined),
           selectedIcon: Icon(Icons.place),
           label: 'Ocorrências',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.card_giftcard_outlined),
+          selectedIcon: Icon(Icons.card_giftcard),
+          label: 'Benefícios',
         ),
         NavigationDestination(
           icon: Icon(Icons.description_outlined),

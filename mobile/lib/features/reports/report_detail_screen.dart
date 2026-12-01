@@ -3,14 +3,66 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/app_controller.dart';
 import '../../app/theme/app_theme.dart';
+import '../../core/data/models.dart';
 import '../../core/widgets/shared.dart';
 
-class ReportDetailScreen extends ConsumerWidget {
+class ReportDetailScreen extends ConsumerStatefulWidget {
   const ReportDetailScreen({super.key, required this.id});
   final String id;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final report = ref.watch(appControllerProvider).report(id);
+  ConsumerState<ReportDetailScreen> createState() => _ReportDetailScreenState();
+}
+
+class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
+  final _noteController = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _moderate(
+    BarrierReport report,
+    ModerationStatus modStatus, {
+    String? duplicateOfId,
+    ReportStatus? resolutionStatus,
+  }) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(appControllerProvider).moderate(
+        reportId: report.id,
+        moderationStatus: modStatus,
+        note: _noteController.text,
+        duplicateOfReportId: duplicateOfId,
+        resolutionStatus: resolutionStatus,
+      );
+      if (!mounted) return;
+      _noteController.clear();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Relato atualizado: ${modStatus.label}.'),
+        ),
+      );
+    } catch (e) {
+      if (mounted) showError(context, e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = ref.watch(appControllerProvider);
+    final report = app.report(widget.id);
+    final viewer = app.user;
+    final muted = mutedTextColor(context);
+    final isPrivateVisible = report?.canViewPrivateDetails(viewer) == true;
+    final isAdmin = viewer?.role == UserRole.admin;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Detalhes do relato')),
       body: report == null
@@ -18,8 +70,7 @@ class ReportDetailScreen extends ConsumerWidget {
               children: [
                 EmptyMessage(
                   title: 'Relato não encontrado.',
-                  message:
-                      'Ele não está disponível nesta sessão ou instituição.',
+                  message: 'Ele não está disponível nesta sessão.',
                   action: 'Ver ocorrências',
                   onAction: () => context.go('/reports'),
                   icon: Icons.search_off,
@@ -29,22 +80,29 @@ class ReportDetailScreen extends ConsumerWidget {
           : PageBody(
               children: [
                 const DemoNotice(compact: true),
-                const SizedBox(height: 25),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: StatusBadge(report.status),
+                const SizedBox(height: 22),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ModerationBadge(report.moderationStatus),
+                    StatusBadge(report.status),
+                  ],
                 ),
-                const SizedBox(height: 20),
-                Text(
-                  report.title,
-                  style: const TextStyle(
-                    fontSize: 27,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -.8,
-                    height: 1.25,
+                const SizedBox(height: 18),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    report.title,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.8,
+                      height: 1.25,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(18),
@@ -53,16 +111,39 @@ class ReportDetailScreen extends ConsumerWidget {
                       children: [
                         _Info(
                           Icons.place_outlined,
-                          'Localização',
-                          report.location.label,
+                          isPrivateVisible
+                              ? 'Localização (OpenStreetMap)'
+                              : 'Região pública (privacidade preservada)',
+                          report.displayLocation(viewer),
                         ),
-                        const Divider(height: 28),
+                        if (isPrivateVisible &&
+                            (report.exactLocationDetail?.trim().isNotEmpty ??
+                                false)) ...[
+                          const Divider(height: 24),
+                          _Info(
+                            Icons.lock_outline,
+                            'Referência privada',
+                            report.exactLocationDetail!,
+                          ),
+                        ],
+                        const Divider(height: 24),
                         _Info(
                           Icons.category_outlined,
                           'Categoria',
                           report.category.label,
                         ),
-                        const Divider(height: 28),
+                        const Divider(height: 24),
+                        _Info(
+                          Icons.stars_outlined,
+                          'Pontuação do relato',
+                          report.moderationStatus == ModerationStatus.approved
+                              ? '+${report.expectedPoints} pts creditados'
+                              : report.moderationStatus ==
+                                    ModerationStatus.pending
+                              ? '+${report.expectedPoints} pts previstos após validação'
+                              : 'Sem crédito de pontos (${report.moderationStatus.label})',
+                        ),
+                        const Divider(height: 24),
                         _Info(
                           Icons.schedule,
                           'Registro',
@@ -75,18 +156,125 @@ class ReportDetailScreen extends ConsumerWidget {
                 const SectionTitle('O que foi percebido'),
                 Text(
                   report.description,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: Brand.muted,
-                    height: 1.9,
-                  ),
+                  style: TextStyle(fontSize: 14, color: muted, height: 1.85),
                 ),
-                if (report.photoBase64 != null || report.photoPath != null) ...[
-                  const SectionTitle('Foto do relato'),
+                if (report.moderationNote != null &&
+                    report.moderationNote!.isNotEmpty) ...[
+                  const SectionTitle('Parecer da moderação'),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        report.moderationNote!,
+                        style: TextStyle(color: muted, height: 1.7),
+                      ),
+                    ),
+                  ),
+                ],
+                if (isPrivateVisible &&
+                    (report.photoBase64 != null || report.photoPath != null)) ...[
+                  const SectionTitle('Foto privada do relato'),
                   if (report.photoBase64 != null)
                     EvidencePhoto(report.photoBase64!),
                   if (report.photoPath != null)
                     RemoteEvidencePhoto(report.photoPath!),
+                ] else if (!isPrivateVisible) ...[
+                  const SizedBox(height: 16),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Text(
+                        'Por privacidade, fotos anexadas e localização exata ficam restritas ao autor e à moderação.',
+                        style: TextStyle(fontSize: 12, color: muted, height: 1.6),
+                      ),
+                    ),
+                  ),
+                ],
+                if (isAdmin) ...[
+                  const SectionTitle('Moderação e andamento (Admin)'),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: _noteController,
+                            enabled: !_busy,
+                            decoration: const InputDecoration(
+                              labelText: 'Observação da moderação (opcional)',
+                            ),
+                            maxLines: 2,
+                          ),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _moderate(
+                                        report,
+                                        ModerationStatus.approved,
+                                      ),
+                                icon: const Icon(Icons.verified_outlined),
+                                label: const Text('Aprovar e creditar'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _moderate(
+                                        report,
+                                        ModerationStatus.rejected,
+                                      ),
+                                icon: const Icon(Icons.cancel_outlined),
+                                label: const Text('Rejeitar'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _moderate(
+                                        report,
+                                        ModerationStatus.duplicate,
+                                        duplicateOfId: app.reports
+                                            .where((r) => r.id != report.id)
+                                            .firstOrNull
+                                            ?.id,
+                                      ),
+                                icon: const Icon(Icons.content_copy_outlined),
+                                label: const Text('Marcar duplicado'),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 24),
+                          const Text(
+                            'Atualizar andamento da resolução',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final res in ReportStatus.values)
+                                ChoiceChip(
+                                  label: Text(res.label),
+                                  selected: report.status == res,
+                                  onSelected: _busy
+                                      ? null
+                                      : (_) => _moderate(
+                                          report,
+                                          report.moderationStatus,
+                                          resolutionStatus: res,
+                                        ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
                 const SectionTitle('Histórico de atualizações'),
                 ...report.updates.indexed.map((entry) {
@@ -99,18 +287,20 @@ class ReportDetailScreen extends ConsumerWidget {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEEE8FF),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Icon(
-                                index == report.updates.length - 1
-                                    ? Icons.check
-                                    : Icons.circle_outlined,
-                                size: 15,
-                                color: Brand.purple,
+                            ExcludeSemantics(
+                              child: Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEEE8FF),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Icon(
+                                  index == report.updates.length - 1
+                                      ? Icons.check
+                                      : Icons.circle_outlined,
+                                  size: 15,
+                                  color: Brand.purple,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 14),
@@ -127,19 +317,16 @@ class ReportDetailScreen extends ConsumerWidget {
                                   const SizedBox(height: 7),
                                   Text(
                                     update.note,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 12,
-                                      color: Brand.muted,
-                                      height: 1.8,
+                                      color: muted,
+                                      height: 1.7,
                                     ),
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
                                     displayDate(update.at),
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      color: Brand.muted,
-                                    ),
+                                    style: TextStyle(fontSize: 10, color: muted),
                                   ),
                                 ],
                               ),
@@ -150,15 +337,6 @@ class ReportDetailScreen extends ConsumerWidget {
                     ),
                   );
                 }),
-                const SizedBox(height: 18),
-                const Text(
-                  'As atualizações institucionais serão integradas à plataforma Web no futuro. A comunidade não altera o status dos relatos.',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Brand.muted,
-                    height: 1.8,
-                  ),
-                ),
               ],
             ),
     );
@@ -170,33 +348,33 @@ class _Info extends StatelessWidget {
   final IconData icon;
   final String label, value;
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Icon(icon, size: 20, color: Brand.purple),
-      const SizedBox(width: 14),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(fontSize: 10, color: Brand.muted),
-            ),
-            const SizedBox(height: 5),
-            Text(
-              value,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                height: 1.6,
+  Widget build(BuildContext context) {
+    final muted = mutedTextColor(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ExcludeSemantics(child: Icon(icon, size: 20, color: Brand.purple)),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: TextStyle(fontSize: 10, color: muted)),
+              const SizedBox(height: 5),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  height: 1.6,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 class ReportSuccessScreen extends ConsumerWidget {
@@ -204,46 +382,55 @@ class ReportSuccessScreen extends ConsumerWidget {
   final String id;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final report = ref.watch(appControllerProvider).report(id);
+    final app = ref.watch(appControllerProvider);
+    final report = app.report(id);
+    final muted = mutedTextColor(context);
     return Scaffold(
       appBar: AppBar(title: const BrandLogo(width: 150)),
       body: PageBody(
         children: [
-          const SizedBox(height: 40),
+          const SizedBox(height: 32),
           Align(
-            child: Container(
-              padding: const EdgeInsets.all(25),
-              decoration: const BoxDecoration(
-                color: Color(0xFFE6F5EB),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(
-                Icons.check,
-                size: 47,
-                color: Color(0xFF2D7550),
+            child: ExcludeSemantics(
+              child: Container(
+                padding: const EdgeInsets.all(25),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFE6F5EB),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.check,
+                  size: 47,
+                  color: Color(0xFF1C5239),
+                ),
               ),
             ),
           ),
-          const SizedBox(height: 28),
+          const SizedBox(height: 24),
+          Semantics(
+            header: true,
+            child: Text(
+              report == null
+                  ? 'Relato não encontrado.'
+                  : 'Seu relato\nestá salvo.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 33,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -1,
+                height: 1.2,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
           Text(
             report == null
-                ? 'Relato não encontrado.'
-                : 'Seu relato\nestá salvo.',
+                ? 'Volte ao início para continuar.'
+                : 'Ele aguarda validação da moderação. Assim que aprovado, você receberá +${report.expectedPoints} pts no seu saldo e no ranking.',
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 35,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -1,
-              height: 1.2,
-            ),
+            style: TextStyle(color: muted, height: 1.8),
           ),
-          const SizedBox(height: 18),
-          const Text(
-            'Seu olhar faz parte da mudança. Você pode consultar o registro e seu histórico em Meus relatos.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Brand.muted, height: 1.9),
-          ),
-          const SizedBox(height: 28),
+          const SizedBox(height: 24),
           if (report != null)
             Card(
               child: Padding(
@@ -251,7 +438,14 @@ class ReportSuccessScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    StatusBadge(report.status),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ModerationBadge(report.moderationStatus),
+                        StatusBadge(report.status),
+                      ],
+                    ),
                     const SizedBox(height: 13),
                     Text(
                       report.title,
@@ -259,14 +453,23 @@ class ReportSuccessScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      report.location.label,
-                      style: const TextStyle(fontSize: 12, color: Brand.muted),
+                      report.displayLocation(app.user),
+                      style: TextStyle(fontSize: 12, color: muted),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Pontos previstos após validação: +${report.expectedPoints} pts',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Brand.purple,
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
-          const SizedBox(height: 25),
+          const SizedBox(height: 24),
           FilledButton(
             onPressed: () => context.go('/reports/$id'),
             child: const Text('Ver meu relato'),

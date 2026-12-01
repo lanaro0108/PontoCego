@@ -16,8 +16,10 @@ class ReportsScreen extends ConsumerStatefulWidget {
 class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   final _search = TextEditingController();
   ReportStatus? _status;
+  ModerationStatus? _moderationStatus;
   Category? _category;
   String? _location;
+
   @override
   void dispose() {
     _search.dispose();
@@ -28,6 +30,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     setState(() {
       _search.clear();
       _status = null;
+      _moderationStatus = null;
       _category = null;
       _location = null;
     });
@@ -40,15 +43,19 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final results = ReportFilter(
       query: _search.text,
       status: _status,
+      moderationStatus: _moderationStatus,
       category: _category,
       locationId: _location,
       authorId: widget.mine ? app.user!.id : null,
-    ).apply(app.reports);
+    ).apply(app.reports, viewer: app.user);
     final filtered =
         _search.text.isNotEmpty ||
         _status != null ||
+        _moderationStatus != null ||
         _category != null ||
         _location != null;
+    final muted = mutedTextColor(context);
+
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.mine ? 'Meus relatos' : 'Ocorrências'),
@@ -64,16 +71,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
         children: [
           Text(
             widget.mine
-                ? 'Cada contribuição tem um caminho.'
-                : 'Veja o que a comunidade percebe.',
-            style: const TextStyle(color: Brand.muted, height: 1.8),
+                ? 'Acompanhe a validação e os pontos de cada contribuição.'
+                : 'Ocorrências comunitárias com privacidade preservada.',
+            style: TextStyle(color: muted, height: 1.7),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
           TextField(
             controller: _search,
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
-              labelText: 'Buscar por título ou local',
+              labelText: 'Buscar por título ou região',
               prefixIcon: const Icon(Icons.search),
               suffixIcon: _search.text.isEmpty
                   ? null
@@ -88,6 +95,15 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             ),
           ),
           const SizedBox(height: 14),
+          Text(
+            'Andamento da barreira',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: muted,
+            ),
+          ),
+          const SizedBox(height: 8),
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -101,6 +117,26 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 ),
             ],
           ),
+          if (widget.mine || app.user!.role == UserRole.admin) ...[
+            const SizedBox(height: 12),
+            DropdownButtonFormField<ModerationStatus>(
+              initialValue: _moderationStatus,
+              key: ValueKey(_moderationStatus),
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Validação (moderação)',
+              ),
+              items: [
+                const DropdownMenuItem<ModerationStatus>(
+                  value: null,
+                  child: Text('Todas as validações'),
+                ),
+                for (final mod in ModerationStatus.values)
+                  DropdownMenuItem(value: mod, child: Text(mod.label)),
+              ],
+              onChanged: (v) => setState(() => _moderationStatus = v),
+            ),
+          ],
           const SizedBox(height: 14),
           DropdownButtonFormField<Category>(
             initialValue: _category,
@@ -122,11 +158,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             initialValue: _location,
             key: ValueKey(_location),
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Ambiente'),
+            decoration: const InputDecoration(labelText: 'Localidade'),
             items: [
               const DropdownMenuItem<String>(
                 value: null,
-                child: Text('Todos os ambientes'),
+                child: Text('Todas as localidades'),
               ),
               for (final location in app.locations)
                 DropdownMenuItem(
@@ -150,7 +186,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 liveRegion: true,
                 child: Text(
                   '${results.length} ${results.length == 1 ? 'relato encontrado' : 'relatos encontrados'}',
-                  style: const TextStyle(color: Brand.muted, fontSize: 12),
+                  style: TextStyle(color: muted, fontSize: 12),
                 ),
               ),
               if (filtered)
@@ -175,7 +211,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               onAction: filtered ? _clear : () => context.push('/new'),
             )
           else
-            ...results.map(ReportCard.new),
+            ...results.map((r) => ReportCard(r, viewer: app.user)),
           const SizedBox(height: 14),
           const DemoNotice(compact: true),
         ],

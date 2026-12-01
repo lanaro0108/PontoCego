@@ -68,7 +68,7 @@ Future<void> waitForOperation(
 
 void main() {
   testWidgets(
-    'Entrar → registrar → local → confirmar → meus relatos → detalhe → reiniciar → logout',
+    'Entrar → registrar → local OSM → confirmar → meus relatos → detalhe → reiniciar → logout',
     (tester) async {
       final store = MemoryStore();
       var app = await openApp(tester, store);
@@ -82,19 +82,20 @@ void main() {
       await tap(tester, find.text('Registrar barreira'));
       await tester.enterText(
         find.byType(TextFormField).at(0),
-        'Acesso obstruído à biblioteca',
+        'Acesso obstruído na Praça da Sé',
       );
       await tester.enterText(
-        find.byType(TextFormField).at(1),
-        'Uma mesa está bloqueando a passagem para a biblioteca.',
+        find.byType(TextFormField).at(2),
+        'Uma banca está bloqueando a passagem na praça.',
       );
       await tap(tester, find.byType(DropdownButtonFormField<Category>));
       await tap(tester, find.text('Acesso').last);
       await tap(tester, find.text('Selecionar localização *'));
-      await tester.enterText(find.byType(TextField), 'biblioteca');
-      await tester.pumpAndSettle();
-      await tap(tester, find.text('Biblioteca'));
-      expect(find.text('Bloco A · Biblioteca'), findsOneWidget);
+      await tap(tester, find.text('Praça da Sé (OpenStreetMap)'));
+      expect(
+        find.text('São Paulo · Sé · Praça da Sé (OpenStreetMap)'),
+        findsOneWidget,
+      );
       await tap(tester, find.text('Revisar relato'));
       expect(find.textContaining('Proteja a privacidade'), findsOneWidget);
       await waitForOperation(
@@ -103,22 +104,45 @@ void main() {
         () => app.reports.length == 4,
       );
       expect(find.text('Seu relato\nestá salvo.'), findsOneWidget);
+      expect(find.textContaining('aguarda validação'), findsOneWidget);
       await tap(tester, find.text('Ver meu relato'));
       expect(find.text('Detalhes do relato'), findsOneWidget);
-      expect(find.text('Acesso obstruído à biblioteca'), findsOneWidget);
+      expect(find.text('Acesso obstruído na Praça da Sé'), findsOneWidget);
       expect(app.reports.first.authorId, app.user!.id);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      await tap(tester, find.text('Meus relatos'));
-      expect(find.text('Acesso obstruído à biblioteca'), findsOneWidget);
-      await tap(tester, find.text('Acesso obstruído à biblioteca'));
-      expect(find.textContaining('Uma mesa está bloqueando'), findsOneWidget);
+      await tap(
+        tester,
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Meus relatos'),
+        ),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Acesso obstruído na Praça da Sé'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.text('Acesso obstruído na Praça da Sé'), findsOneWidget);
+      await tap(tester, find.text('Acesso obstruído na Praça da Sé'));
+      expect(find.textContaining('Uma banca está bloqueando'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
       app = await openApp(tester, store);
       expect(find.text('Olá, Ana.'), findsOneWidget);
-      await tap(tester, find.text('Meus relatos'));
-      expect(find.text('Acesso obstruído à biblioteca'), findsOneWidget);
+      await tap(
+        tester,
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Meus relatos'),
+        ),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Acesso obstruído na Praça da Sé'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.text('Acesso obstruído na Praça da Sé'), findsOneWidget);
       await tap(tester, find.text('Perfil'));
       await tap(tester, find.widgetWithText(OutlinedButton, 'Sair da conta'));
       await waitForOperation(
@@ -128,10 +152,35 @@ void main() {
       );
       expect(find.widgetWithText(FilledButton, 'Entrar'), findsOneWidget);
       expect(await app.repository.currentUser(), isNull);
-      expect(store.value, contains('Acesso obstruído à biblioteca'));
+      expect(store.value, contains('Acesso obstruído na Praça da Sé'));
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('fluxo de ranking, catálogo e resgate simulado', (tester) async {
+    final store = MemoryStore();
+    final app = await openApp(tester, store, authenticated: true);
+    await tap(tester, find.text('Ver ranking e extrato'));
+    expect(find.text('Ranking de participação'), findsOneWidget);
+    expect(find.textContaining('Ana M.'), findsWidgets);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await tap(tester, find.text('Benefícios'));
+    expect(find.text('Catálogo e resgates'), findsOneWidget);
+    await tap(tester, find.text('Resgatar por 30 pts'));
+    expect(find.text('Confirmar troca de pontos'), findsOneWidget);
+    expect(find.text('20 pts'), findsOneWidget);
+    await waitForOperation(
+      tester,
+      find.text('Confirmar resgate simulado'),
+      () => app.redemptions.length == 1,
+    );
+    expect(app.wallet.availableBalance, 20);
+    expect(app.wallet.earnedPoints, 50);
+    expect(find.textContaining('PC-'), findsWidgets);
+  });
+
   testWidgets('validação impede login e registro incompletos', (tester) async {
     final app = await openApp(tester, MemoryStore());
     await tap(tester, find.widgetWithText(FilledButton, 'Entrar'));
@@ -142,10 +191,11 @@ void main() {
     await tap(tester, find.text('Registrar barreira'));
     await tap(tester, find.text('Revisar relato'));
     expect(find.text('Selecione uma categoria.'), findsOneWidget);
-    expect(find.text('Selecione um bloco e ambiente.'), findsOneWidget);
+    expect(find.text('Selecione um local no mapa.'), findsOneWidget);
     expect(signedIn.reports.length, 3);
     expect(find.text('Confira seu relato'), findsNothing);
   });
+
   testWidgets('busca e filtros preservam estado ao trocar abas', (
     tester,
   ) async {
@@ -154,15 +204,16 @@ void main() {
     await tester.enterText(find.byType(TextField), 'SINALIZACAO');
     await tester.pumpAndSettle();
     expect(find.text('Sinalização de orientação ausente'), findsOneWidget);
-    expect(find.text('Desnível no acesso ao bloco A'), findsNothing);
+    expect(find.text('Desnível no acesso à Avenida Paulista'), findsNothing);
     await tap(tester, find.text('Início'));
     await tap(tester, find.text('Ocorrências'));
     expect(find.text('SINALIZACAO'), findsOneWidget);
     await tap(tester, find.text('Resolvida'));
     expect(find.text('Nenhum relato com esses filtros.'), findsOneWidget);
     await tap(tester, find.text('Limpar filtros').first);
-    expect(find.text('Desnível no acesso ao bloco A'), findsOneWidget);
+    expect(find.text('Desnível no acesso à Avenida Paulista'), findsOneWidget);
   });
+
   testWidgets('relato inexistente apresenta recuperação', (tester) async {
     final app = await openApp(tester, MemoryStore(), authenticated: true);
     final context = tester.element(find.byType(PontoCegoApp));
@@ -174,6 +225,7 @@ void main() {
     await tap(tester, find.text('Ver ocorrências'));
     expect(find.text('Ocorrências'), findsWidgets);
   });
+
   testWidgets('texto ampliado, movimento reduzido e alvos acessíveis', (
     tester,
   ) async {
@@ -191,6 +243,9 @@ void main() {
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    await tap(tester, find.text('Benefícios'));
+    expect(tester.takeException(), isNull);
+    await tap(tester, find.text('Início'));
     await tap(tester, find.text('Registrar barreira'));
     expect(tester.takeException(), isNull);
     await tester.binding.handlePopRoute();

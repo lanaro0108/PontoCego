@@ -5,7 +5,9 @@ abstract interface class CommunityRepository
         AuthRepository,
         ReportsRepository,
         LocationsRepository,
-        PreferencesRepository {
+        PreferencesRepository,
+        GamificationRepository,
+        PartnersRepository {
   Future<void> initialize();
 }
 
@@ -14,12 +16,23 @@ abstract interface class AuthRepository {
   Future<CommunityUser> signIn(String email, String password);
   Future<CommunityUser> signUp(String name, String email, String password);
   Future<void> signOut();
+  Future<CommunityUser> updatePublicAlias({
+    required String publicAlias,
+    required bool rankingVisible,
+  });
 }
 
 abstract interface class ReportsRepository {
   Future<List<BarrierReport>> listReports();
   Future<BarrierReport?> getReport(String id);
   Future<BarrierReport> createReport(NewReport report);
+  Future<BarrierReport> moderateReport({
+    required String reportId,
+    required ModerationStatus moderationStatus,
+    String note = '',
+    String? duplicateOfReportId,
+    ReportStatus? resolutionStatus,
+  });
 }
 
 abstract interface class LocationsRepository {
@@ -29,4 +42,55 @@ abstract interface class LocationsRepository {
 abstract interface class PreferencesRepository {
   Future<AccessibilityPreferences> getPreferences();
   Future<void> savePreferences(AccessibilityPreferences preferences);
+}
+
+abstract interface class GamificationRepository {
+  Future<UserWallet> getWallet();
+  Future<List<PointTransaction>> listPointTransactions();
+  Future<List<LeaderboardEntry>> getLeaderboard();
+  Future<int> updatePointsPerReport(int points);
+}
+
+abstract interface class PartnersRepository {
+  Future<List<PartnerOffer>> listActiveCatalog();
+  Future<List<ServiceRedemption>> listMyRedemptions();
+  Future<ServiceRedemption> redeemOffer({
+    required String offerId,
+    required String idempotencyKey,
+  });
+  Future<ServiceRedemption> cancelOrExpireRedemption(
+    String redemptionId, {
+    bool expired = false,
+  });
+  Future<PartnerCompany?> getMyPartnerApplication();
+  Future<List<PartnerCompany>> listAllPartnersForAdmin();
+  Future<List<PartnerOffer>> listMyPartnerOffers();
+  Future<List<ServiceRedemption>> listMyPartnerRedemptions();
+  Future<PartnerCompany> submitPartnerApplication({
+    required String companyName,
+    required String documentId,
+    required String city,
+    required String neighborhood,
+    required String commercialContact,
+    required String responsibleName,
+    required String accessibilitySummary,
+    String? osmPlaceId,
+  });
+  Future<PartnerCompany> reviewPartner({
+    required String partnerId,
+    required PartnerApprovalStatus decision,
+    String note = '',
+  });
+  Future<PartnerOffer> savePartnerOffer({
+    String? offerId,
+    required String title,
+    required String description,
+    required int pointsCost,
+    required int stockTotal,
+    required DateTime validUntil,
+    required String usageTerms,
+    required String accessibilityInfo,
+    bool isActive = true,
+  });
+  Future<ServiceRedemption> validateRedemptionCode(String code);
 }

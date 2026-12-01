@@ -21,6 +21,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       _password = TextEditingController();
   bool _obscure = true, _busy = false;
   String? _error;
+
   @override
   void dispose() {
     _name.dispose();
@@ -50,175 +51,215 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     }
   }
 
+  void _fillDemo(String email) {
+    _email.text = email;
+    _password.text = demoPassword;
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 510),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(28),
-            child: AutofillGroup(
-              child: Form(
-                key: _form,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Align(
-                      alignment: Alignment.centerLeft,
-                      child: BrandLogo(width: 182),
-                    ),
-                    const SizedBox(height: 38),
-                    Text(
-                      widget.register
-                          ? 'Um novo olhar\ncomeça com você.'
-                          : 'Seu olhar pode\ntransformar espaços.',
-                      style: const TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -1.3,
-                        height: 1.18,
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    Text(
-                      widget.register
-                          ? supabaseConfigured
-                                ? 'Crie uma conta para participar da comunidade.'
-                                : 'Crie uma conta demonstrativa neste dispositivo.'
-                          : 'Entre para identificar barreiras e acompanhar seus relatos.',
-                      style: const TextStyle(color: Brand.muted, height: 1.8),
-                    ),
-                    const SizedBox(height: 24),
-                    const DemoNotice(compact: true),
-                    const SizedBox(height: 25),
-                    if (_error != null) ErrorNotice(_error!),
-                    if (widget.register) ...[
-                      TextFormField(
-                        controller: _name,
-                        decoration: const InputDecoration(
-                          labelText: 'Nome',
-                          prefixIcon: Icon(Icons.person_outline),
+  Widget build(BuildContext context) {
+    final muted = mutedTextColor(context);
+    return Scaffold(
+      body: SafeArea(
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 510),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: AutofillGroup(
+                  child: Form(
+                    key: _form,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Align(
+                          alignment: Alignment.centerLeft,
+                          child: BrandLogo(width: 182),
                         ),
-                        textInputAction: TextInputAction.next,
-                        textCapitalization: TextCapitalization.words,
-                        autofillHints: const [AutofillHints.name],
-                        validator: (v) => requiredText(v, min: 2, max: 80),
-                      ),
-                      const SizedBox(height: 18),
-                    ],
-                    TextFormField(
-                      controller: _email,
-                      decoration: const InputDecoration(
-                        labelText: 'E-mail',
-                        prefixIcon: Icon(Icons.alternate_email),
-                      ),
-                      keyboardType: TextInputType.emailAddress,
-                      textInputAction: TextInputAction.next,
-                      autocorrect: false,
-                      autofillHints: const [AutofillHints.email],
-                      validator: validateEmail,
-                    ),
-                    const SizedBox(height: 18),
-                    TextFormField(
-                      controller: _password,
-                      decoration: InputDecoration(
-                        labelText: 'Senha',
-                        helperText: widget.register
-                            ? '8 ou mais caracteres, com letras e números.'
-                            : null,
-                        helperMaxLines: 2,
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
-                          tooltip: _obscure ? 'Mostrar senha' : 'Ocultar senha',
-                          onPressed: () => setState(() => _obscure = !_obscure),
-                          icon: Icon(
-                            _obscure
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
+                        const SizedBox(height: 32),
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            widget.register
+                                ? 'Um novo olhar\ncomeça com você.'
+                                : 'Seu olhar pode\ntransformar espaços.',
+                            style: const TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -1.1,
+                              height: 1.18,
+                            ),
                           ),
                         ),
-                      ),
-                      obscureText: _obscure,
-                      textInputAction: TextInputAction.done,
-                      autofillHints: [
-                        widget.register
-                            ? AutofillHints.newPassword
-                            : AutofillHints.password,
-                      ],
-                      validator: widget.register
-                          ? validatePassword
-                          : (v) => requiredText(v, max: 200),
-                      onFieldSubmitted: (_) => _submit(),
-                    ),
-                    const SizedBox(height: 25),
-                    FilledButton(
-                      onPressed: _busy ? null : _submit,
-                      child: Text(
-                        _busy
-                            ? 'Aguarde…'
-                            : widget.register
-                            ? supabaseConfigured
-                                  ? 'Criar conta'
-                                  : 'Criar conta local'
-                            : 'Entrar',
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () => context.go(
-                              widget.register ? '/login' : '/register',
-                            ),
-                      child: Text(
-                        widget.register
-                            ? 'Já tenho uma conta'
-                            : 'Criar uma conta',
-                      ),
-                    ),
-                    if (!widget.register && !supabaseConfigured) ...[
-                      const SizedBox(height: 17),
-                      OutlinedButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () {
-                                _email.text = demoEmail;
-                                _password.text = demoPassword;
-                              },
-                        icon: const Icon(Icons.science_outlined),
-                        label: const Text('Preencher acesso de demonstração'),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Acesso local: comunidade@pontocego.demo\nSenha: PontoCego123!',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Brand.muted,
-                          fontSize: 11,
-                          height: 1.8,
+                        const SizedBox(height: 16),
+                        Text(
+                          widget.register
+                              ? supabaseConfigured
+                                    ? 'Crie uma conta para registrar barreiras, somar pontos e trocar por serviços.'
+                                    : 'Crie uma conta demonstrativa neste dispositivo.'
+                              : 'Entre para registrar barreiras, acompanhar seu ranking e resgatar benefícios.',
+                          style: TextStyle(color: muted, height: 1.7),
                         ),
-                      ),
-                    ],
-                    const SizedBox(height: 20),
-                    const Text(
-                      supabaseConfigured
-                          ? 'Use dados adequados. Sua conta e seus relatos serão acessíveis conforme as regras da instituição.'
-                          : 'Use dados fictícios. Esta conta não é uma autenticação institucional.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Brand.muted,
-                        height: 1.7,
-                      ),
+                        const SizedBox(height: 22),
+                        const DemoNotice(compact: true),
+                        const SizedBox(height: 22),
+                        if (_error != null) ErrorNotice(_error!),
+                        if (widget.register) ...[
+                          TextFormField(
+                            controller: _name,
+                            decoration: const InputDecoration(
+                              labelText: 'Nome completo',
+                              prefixIcon: Icon(Icons.person_outline),
+                            ),
+                            textInputAction: TextInputAction.next,
+                            textCapitalization: TextCapitalization.words,
+                            autofillHints: const [AutofillHints.name],
+                            validator: (v) => requiredText(v, min: 2, max: 80),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        TextFormField(
+                          controller: _email,
+                          decoration: const InputDecoration(
+                            labelText: 'E-mail',
+                            prefixIcon: Icon(Icons.alternate_email),
+                          ),
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
+                          autofillHints: const [AutofillHints.email],
+                          validator: validateEmail,
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          controller: _password,
+                          decoration: InputDecoration(
+                            labelText: 'Senha',
+                            helperText: widget.register
+                                ? '8 ou mais caracteres, com letras e números.'
+                                : null,
+                            helperMaxLines: 2,
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: IconButton(
+                              tooltip: _obscure
+                                  ? 'Mostrar senha'
+                                  : 'Ocultar senha',
+                              onPressed: () =>
+                                  setState(() => _obscure = !_obscure),
+                              icon: Icon(
+                                _obscure
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                              ),
+                            ),
+                          ),
+                          obscureText: _obscure,
+                          textInputAction: TextInputAction.done,
+                          autofillHints: [
+                            widget.register
+                                ? AutofillHints.newPassword
+                                : AutofillHints.password,
+                          ],
+                          validator: widget.register
+                              ? validatePassword
+                              : (v) => requiredText(v, max: 200),
+                          onFieldSubmitted: (_) => _submit(),
+                        ),
+                        const SizedBox(height: 24),
+                        FilledButton(
+                          onPressed: _busy ? null : _submit,
+                          child: Text(
+                            _busy
+                                ? 'Aguarde…'
+                                : widget.register
+                                ? supabaseConfigured
+                                      ? 'Criar conta'
+                                      : 'Criar conta local'
+                                : 'Entrar',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () => context.go(
+                                  widget.register ? '/login' : '/register',
+                                ),
+                          child: Text(
+                            widget.register
+                                ? 'Já tenho uma conta'
+                                : 'Criar uma conta',
+                          ),
+                        ),
+                        if (!widget.register && !supabaseConfigured) ...[
+                          const SizedBox(height: 16),
+                          OutlinedButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () => _fillDemo(demoEmail),
+                            icon: const Icon(Icons.science_outlined),
+                            label: const Text(
+                              'Preencher acesso de demonstração',
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _fillDemo(demoPartnerEmail),
+                                icon: const Icon(Icons.storefront_outlined),
+                                label: const Text('Demo Parceiro'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _fillDemo(demoAdminEmail),
+                                icon: const Icon(
+                                  Icons.admin_panel_settings_outlined,
+                                ),
+                                label: const Text('Demo Moderação'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Contas locais (senha: PontoCego123!):\nComunidade: $demoEmail\nParceiro: $demoPartnerEmail\nAdmin: $demoAdminEmail',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: muted,
+                              fontSize: 11,
+                              height: 1.7,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 18),
+                        Text(
+                          supabaseConfigured
+                              ? 'Use dados adequados. Relatos e fotos privadas ficam protegidos conforme as regras da plataforma.'
+                              : 'Use dados fictícios. Esta conta é local e serve apenas para demonstração.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: muted,
+                            height: 1.7,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

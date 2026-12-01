@@ -10,18 +10,27 @@ class PontoCegoApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final app = ref.watch(appControllerProvider);
+    final systemHighContrast = MediaQuery.highContrastOf(context);
     return MaterialApp.router(
       title: 'Ponto Cego',
       debugShowCheckedModeBanner: false,
-      theme: appTheme(highContrast: app.preferences.highContrast),
+      theme: appTheme(
+        highContrast: app.preferences.highContrast || systemHighContrast,
+      ),
       locale: const Locale('pt', 'BR'),
       supportedLocales: const [Locale('pt', 'BR')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: ref.watch(routerProvider),
       builder: (context, child) {
         final media = MediaQuery.of(context);
+        final currentScale = media.textScaler.scale(1.0);
+        final effectiveScaler =
+            app.preferences.largeText && currentScale < 1.25
+            ? const TextScaler.linear(1.25)
+            : media.textScaler;
         return MediaQuery(
           data: media.copyWith(
+            textScaler: effectiveScaler,
             disableAnimations:
                 media.disableAnimations || app.preferences.reduceMotion,
           ),

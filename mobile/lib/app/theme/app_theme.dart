@@ -5,16 +5,27 @@ abstract final class Brand {
       navy = Color(0xFF0B1630),
       lavender = Color(0xFF9B83F5),
       background = Color(0xFFF7F7FC);
-  static const muted = Color(0xFF62677A), line = Color(0xFFE4E5EE);
+  // Darkened muted color (#52586B) guarantees >= 6.4:1 WCAG AA/AAA contrast on light surfaces.
+  static const muted = Color(0xFF52586B),
+      mutedHighContrast = Color(0xFF1E2438),
+      line = Color(0xFFE0E2EE);
+}
+
+Color mutedTextColor(BuildContext context) {
+  final isHighContrast =
+      MediaQuery.highContrastOf(context) ||
+      Theme.of(context).colorScheme.outline == Brand.navy;
+  return isHighContrast ? Brand.mutedHighContrast : Brand.muted;
 }
 
 ThemeData appTheme({bool highContrast = false}) {
   final scheme = ColorScheme.fromSeed(
     seedColor: Brand.purple,
-    primary: Brand.purple,
+    primary: highContrast ? const Color(0xFF3E12C9) : Brand.purple,
     onPrimary: Colors.white,
     surface: Colors.white,
     onSurface: Brand.navy,
+    outline: highContrast ? Brand.navy : Brand.line,
     error: const Color(0xFFAD2034),
   );
   final base = ThemeData(
@@ -23,9 +34,11 @@ ThemeData appTheme({bool highContrast = false}) {
     fontFamily: 'PlusJakartaSans',
     scaffoldBackgroundColor: Brand.background,
   );
+  final borderColor = highContrast ? Brand.navy : Brand.line;
+  final borderWidth = highContrast ? 1.8 : 1.0;
   final border = OutlineInputBorder(
     borderRadius: BorderRadius.circular(14),
-    borderSide: BorderSide(color: highContrast ? Brand.navy : Brand.line),
+    borderSide: BorderSide(color: borderColor, width: borderWidth),
   );
   return base.copyWith(
     textTheme: base.textTheme.apply(
@@ -50,7 +63,7 @@ ThemeData appTheme({bool highContrast = false}) {
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: highContrast ? Brand.navy : Brand.line),
+        side: BorderSide(color: borderColor, width: borderWidth),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -59,12 +72,20 @@ ThemeData appTheme({bool highContrast = false}) {
       border: border,
       enabledBorder: border,
       focusedBorder: border.copyWith(
-        borderSide: const BorderSide(color: Brand.purple, width: 2),
+        borderSide: BorderSide(
+          color: scheme.primary,
+          width: highContrast ? 2.6 : 2.0,
+        ),
       ),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
       errorMaxLines: 3,
-      labelStyle: const TextStyle(color: Brand.muted),
-      floatingLabelStyle: const TextStyle(color: Brand.purple),
+      labelStyle: TextStyle(
+        color: highContrast ? Brand.mutedHighContrast : Brand.muted,
+      ),
+      floatingLabelStyle: TextStyle(
+        color: scheme.primary,
+        fontWeight: FontWeight.w600,
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -82,7 +103,7 @@ ThemeData appTheme({bool highContrast = false}) {
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(48, 52),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        side: BorderSide(color: highContrast ? Brand.navy : Brand.line),
+        side: BorderSide(color: borderColor, width: borderWidth),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
       ),
     ),
@@ -99,18 +120,18 @@ ThemeData appTheme({bool highContrast = false}) {
           fontSize: 11,
           fontWeight: states.contains(WidgetState.selected)
               ? FontWeight.w700
-              : FontWeight.w500,
+              : FontWeight.w600,
           color: states.contains(WidgetState.selected)
-              ? Brand.purple
-              : Brand.muted,
+              ? scheme.primary
+              : (highContrast ? Brand.navy : Brand.muted),
         ),
       ),
     ),
     chipTheme: base.chipTheme.copyWith(
-      side: const BorderSide(color: Brand.line),
+      side: BorderSide(color: borderColor, width: borderWidth),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
     ),
-    dividerTheme: const DividerThemeData(color: Brand.line, space: 1),
+    dividerTheme: DividerThemeData(color: borderColor, space: 1),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: Brand.navy,
