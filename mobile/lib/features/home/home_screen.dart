@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/app_controller.dart';
 import '../../app/theme/app_theme.dart';
-import '../../core/data/models.dart';
+import '../../core/network/supabase_config.dart';
 import '../../core/widgets/shared.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -49,14 +49,14 @@ class HomeScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 8),
-          const Row(
+          Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.school_outlined, size: 19, color: Brand.purple),
-              SizedBox(width: 8),
+              const Icon(Icons.school_outlined, size: 19, color: Brand.purple),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  demoOrganizationName,
+                  user.organizationName,
                   style: TextStyle(
                     color: Brand.muted,
                     fontSize: 13,
@@ -138,7 +138,7 @@ class HomeScreen extends ConsumerWidget {
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
               subtitle: Text(
-                '$mine ${mine == 1 ? 'contribuição salva' : 'contribuições salvas'} neste dispositivo',
+                '$mine ${mine == 1 ? 'contribuição' : 'contribuições'} ${supabaseConfigured ? 'na comunidade' : 'salva${mine == 1 ? '' : 's'} neste dispositivo'}',
                 style: const TextStyle(fontSize: 12, color: Brand.muted),
               ),
               trailing: const Icon(Icons.chevron_right),
@@ -160,10 +160,11 @@ class HomeScreen extends ConsumerWidget {
           else
             ...app.reports.take(3).map(ReportCard.new),
           const SizedBox(height: 14),
-          const Text(
-            'Piloto previsto. Pesquisa e autorização institucional ainda pendentes. Os relatos desta demonstração não comprovam as condições de nenhum ambiente.',
-            style: TextStyle(color: Brand.muted, fontSize: 11, height: 1.8),
-          ),
+          if (!supabaseConfigured)
+            const Text(
+              'Piloto previsto. Pesquisa e autorização institucional ainda pendentes. Os relatos desta demonstração não comprovam as condições de nenhum ambiente.',
+              style: TextStyle(color: Brand.muted, fontSize: 11, height: 1.8),
+            ),
         ],
       ),
     );

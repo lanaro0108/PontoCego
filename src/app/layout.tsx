@@ -60,6 +60,7 @@ export default function RootLayout({
         <Script
           src="https://cdn.jsdelivr.net/npm/sienna-accessibility/dist/sienna-accessibility.umd.js"
           strategy="afterInteractive"
+          data-primary-color="#5421EB"
         />
         <noscript>
           <style>{`[data-reveal] { opacity: 1 !important; transform: none !important; } .hero-visual, .hero-visual * { opacity: 1 !important; transform: none !important; }`}</style>

@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../app/theme/app_theme.dart';
+import '../network/supabase_config.dart';
 import '../data/models.dart';
 
 String displayDate(DateTime at) =>
@@ -40,7 +42,11 @@ class DemoNotice extends StatelessWidget {
         const SizedBox(width: 10),
         Expanded(
           child: Text(
-            compact
+            supabaseConfigured
+                ? compact
+                      ? 'Comunidade online · relatos compartilhados'
+                      : 'Comunidade online. Relatos e fotos são compartilhados com usuários autorizados da instituição.'
+                : compact
                 ? 'Modo demonstrativo · dados locais'
                 : 'Demonstração local. Os exemplos e ambientes são fictícios. Seus registros ficam neste dispositivo; não são enviados à instituição.',
             style: const TextStyle(
@@ -297,6 +303,7 @@ class ReportCard extends StatelessWidget {
 
 class EvidencePhoto extends StatelessWidget {
   const EvidencePhoto(this.data, {super.key, this.onRemove});
+
   final String data;
   final VoidCallback? onRemove;
   @override
@@ -326,6 +333,66 @@ class EvidencePhoto extends StatelessWidget {
           ),
         ),
     ],
+  );
+}
+
+class RemoteEvidencePhoto extends StatefulWidget {
+  const RemoteEvidencePhoto(this.path, {super.key});
+  final String path;
+
+  @override
+  State<RemoteEvidencePhoto> createState() => _RemoteEvidencePhotoState();
+}
+
+class _RemoteEvidencePhotoState extends State<RemoteEvidencePhoto> {
+  late Future<String> _signedUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _signedUrl = _createSignedUrl();
+  }
+
+  @override
+  void didUpdateWidget(covariant RemoteEvidencePhoto oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path) _signedUrl = _createSignedUrl();
+  }
+
+  Future<String> _createSignedUrl() => Supabase.instance.client.storage
+      .from('ponto-cego-report-photos')
+      .createSignedUrl(widget.path, 60);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String>(
+    future: _signedUrl,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const Padding(
+          padding: EdgeInsets.all(20),
+          child: Text('Não foi possível carregar a foto.'),
+        );
+      }
+      if (!snapshot.hasData) {
+        return const SizedBox(
+          height: 200,
+          child: Center(child: CircularProgressIndicator()),
+        );
+      }
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Image.network(
+          snapshot.data!,
+          height: 200,
+          fit: BoxFit.cover,
+          semanticLabel: 'Foto anexada ao relato',
+          errorBuilder: (_, error, stack) => const Padding(
+            padding: EdgeInsets.all(20),
+            child: Text('Não foi possível carregar a foto.'),
+          ),
+        ),
+      );
+    },
   );
 }
 

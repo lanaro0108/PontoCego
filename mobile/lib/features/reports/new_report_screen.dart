@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../app/app_controller.dart';
 import '../../app/theme/app_theme.dart';
 import '../../core/data/models.dart';
+import '../../core/network/supabase_config.dart';
 import '../../core/widgets/shared.dart';
 
 class NewReportScreen extends ConsumerStatefulWidget {
@@ -117,7 +118,11 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
               const SizedBox(height: 20),
               FilledButton(
                 onPressed: () => context.pop(true),
-                child: const Text('Confirmar registro local'),
+                child: Text(
+                  supabaseConfigured
+                      ? 'Enviar relato'
+                      : 'Confirmar registro local',
+                ),
               ),
               TextButton(
                 onPressed: () => context.pop(false),
@@ -333,12 +338,18 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
                   size: 19,
                 ),
                 label: Text(
-                  _busy ? 'Salvando no dispositivo…' : 'Revisar relato',
+                  _busy
+                      ? supabaseConfigured
+                            ? 'Enviando relato…'
+                            : 'Salvando no dispositivo…'
+                      : 'Revisar relato',
                 ),
               ),
               const SizedBox(height: 18),
               const Text(
-                'O registro será salvo localmente. Nenhuma informação será enviada a um servidor nesta demonstração.',
+                supabaseConfigured
+                    ? 'O relato e a foto serão enviados para a instituição associada à sua conta.'
+                    : 'O registro será salvo localmente. Nenhuma informação será enviada a um servidor nesta demonstração.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11, color: Brand.muted, height: 1.8),
               ),

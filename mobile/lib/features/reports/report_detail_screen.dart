@@ -81,9 +81,12 @@ class ReportDetailScreen extends ConsumerWidget {
                     height: 1.9,
                   ),
                 ),
-                if (report.photoBase64 != null) ...[
+                if (report.photoBase64 != null || report.photoPath != null) ...[
                   const SectionTitle('Foto do relato'),
-                  EvidencePhoto(report.photoBase64!),
+                  if (report.photoBase64 != null)
+                    EvidencePhoto(report.photoBase64!),
+                  if (report.photoPath != null)
+                    RemoteEvidencePhoto(report.photoPath!),
                 ],
                 const SectionTitle('Histórico de atualizações'),
                 ...report.updates.indexed.map((entry) {

@@ -26,9 +26,10 @@ class _LocationsScreenState extends ConsumerState<LocationsScreen> {
       appBar: AppBar(title: const Text('Selecionar local')),
       body: PageBody(
         children: [
-          const Text(
-            demoOrganizationName,
-            style: TextStyle(fontWeight: FontWeight.w700),
+          Text(
+            ref.watch(appControllerProvider).user?.organizationName ??
+                demoOrganizationName,
+            style: const TextStyle(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
           const Text(

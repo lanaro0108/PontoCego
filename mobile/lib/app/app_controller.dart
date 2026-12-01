@@ -1,13 +1,18 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/data/demo_repository.dart';
 import '../core/data/local_store.dart';
 import '../core/data/models.dart';
 import '../core/data/repositories.dart';
+import '../core/data/supabase_repository.dart';
+import '../core/network/supabase_config.dart';
 import '../features/reports/photo_service.dart';
 
 final repositoryProvider = Provider<CommunityRepository>(
-  (ref) => DemoRepository(PreferencesStore()),
+  (ref) => supabaseConfigured
+      ? SupabaseRepository(Supabase.instance.client)
+      : DemoRepository(PreferencesStore()),
 );
 final photoServiceProvider = Provider<PhotoService>((ref) => PhotoService());
 final appControllerProvider = ChangeNotifierProvider<AppController>(
@@ -35,8 +40,10 @@ class AppController extends ChangeNotifier {
     _changed();
     try {
       await repository.initialize();
-      preferences = await repository.getPreferences();
       user = await repository.currentUser();
+      preferences = user == null
+          ? const AccessibilityPreferences()
+          : await repository.getPreferences();
       await _reload();
       ready = true;
     } catch (e) {
@@ -59,12 +66,14 @@ class AppController extends ChangeNotifier {
 
   Future<void> login(String email, String password) async {
     user = await repository.signIn(email, password);
+    preferences = await repository.getPreferences();
     await _reload();
     _changed();
   }
 
   Future<void> register(String name, String email, String password) async {
     user = await repository.signUp(name, email, password);
+    preferences = await repository.getPreferences();
     await _reload();
     _changed();
   }
@@ -74,6 +83,7 @@ class AppController extends ChangeNotifier {
     user = null;
     reports = [];
     locations = [];
+    preferences = const AccessibilityPreferences();
     _changed();
   }
 

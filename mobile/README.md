@@ -2,6 +2,8 @@
 
 Aplicativo comunitário Flutter com modo demonstrativo funcional e persistência local. Mantém a marca, a paleta e a fonte Plus Jakarta Sans do site. A referência visual disponível no repositório foi `assets/wireframes/`; não foram encontrados protótipos do Google Stitch.
 
+Sem configuração externa, o app continua no modo demonstrativo local. Com `SUPABASE_URL` e `SUPABASE_PUBLISHABLE_KEY`, usa autenticação, relatos e fotos compartilhados pelo Supabase.
+
 ## Executar
 
 Requisitos: Flutter 3.38.10 ou superior compatível com Dart 3.10.9, SDK Android e JDK compatíveis com o Flutter instalado.
@@ -17,6 +19,34 @@ Para uma prévia no navegador, com Chrome instalado:
 ```bash
 flutter run -d chrome
 ```
+
+### Modo online com Supabase
+
+1. Crie um projeto Supabase e aplique `supabase/schema.sql` pelo SQL Editor. O script cria tabelas próprias com prefixo `ponto_cego_`, políticas RLS, bucket privado `ponto-cego-report-photos` e locais iniciais da unidade demonstrativa. As tabelas antigas do projeto não são alteradas.
+2. Configure e-mail/senha em **Authentication → Providers**. Se a confirmação de e-mail estiver ativa, cada pessoa deve confirmar o endereço antes de entrar.
+3. Passe a URL do projeto e a chave **publishable** ao iniciar o Flutter:
+
+```bash
+flutter run --dart-define=SUPABASE_URL=https://zwfrpyoifadchrvvitgo.supabase.co --dart-define=SUPABASE_PUBLISHABLE_KEY=sb_publishable_PVpVVQ7PXqNj38wAqfYMLg_Jg6GgZoX
+```
+
+Não coloque uma chave `sb_secret_` no aplicativo. O cadastro cria o perfil vinculado à unidade padrão `senai-demo`; para associar uma conta a outra instituição, um responsável deve criar a instituição e atualizar o `organization_id` do perfil pelo painel/SQL Editor. O app nunca recebe permissão para escolher ou alterar a própria instituição.
+
+As regras de `reports` e `storage.objects` limitam leitura de relatos e fotos à instituição do perfil. As imagens são enviadas ao bucket privado; o banco guarda somente `photo_path`, e o app solicita uma URL assinada temporária para exibi-las. A configuração fornecida não torna as fotos públicas.
+
+Para validar o isolamento, crie duas contas associadas a `senai-demo` e uma terceira conta. No SQL Editor, crie outra instituição e associe o perfil da terceira conta a ela:
+
+```sql
+insert into public.ponto_cego_organizations (id, name)
+values ('outra-instituicao', 'Outra instituição')
+on conflict (id) do nothing;
+
+update public.ponto_cego_profiles
+set organization_id = 'outra-instituicao'
+where email = 'terceiro@example.com';
+```
+
+A primeira conta cria um relato com foto; a segunda deve vê-lo; a terceira deve receber uma lista vazia e ter a geração de URL assinada negada mesmo ao tentar o caminho diretamente. Essa validação remota ainda depende de aplicar o schema e preparar as três contas no projeto Supabase.
 
 Conta local inicial:
 
@@ -58,7 +88,7 @@ As quatro abas usam `StatefulShellRoute.indexedStack` para preservar busca e fil
 
 ## Dados locais e limites do modo demonstrativo
 
-- `DemoRepository` implementa `CommunityRepository`, reunindo as interfaces de autenticação, relatos, locais e preferências. O provider pode ser substituído por um adaptador HTTP sem redesenhar as telas.
+- `DemoRepository` implementa `CommunityRepository` no modo local. Quando as variáveis do Supabase são fornecidas, o provider usa `SupabaseRepository`, preservando o mesmo contrato das telas.
 - `PreferencesStore` usa SharedPreferences com documento JSON versionado (`ponto_cego.demo.v1`). Operações de escrita são serializadas; o estado em memória só é atualizado após a gravação.
 - Senhas são derivadas com PBKDF2-HMAC-SHA256, 100.000 iterações e salt aleatório individual. A sessão armazena somente o identificador local do usuário. Isso **não** constitui autenticação segura de produção: o cliente e seu armazenamento podem ser manipulados pelo proprietário do dispositivo.
 - Fotos são reduzidas pelo seletor quando possível e limitadas a 1 MB. Os bytes são armazenados no documento local, permitindo reabertura após encerrar o app. Essa solução serve ao MVP demonstrativo; produção deve usar armazenamento de arquivos e política de retenção adequados. No navegador, a capacidade depende da quota de armazenamento local.
@@ -67,7 +97,9 @@ As quatro abas usam `StatefulShellRoute.indexedStack` para preservar busca e fil
 - O logout preserva os dados. Desinstalar, limpar o armazenamento do aplicativo ou limpar os dados do navegador remove os dados locais. O backup automático do aplicativo Android está desativado.
 - Falhas de leitura não apagam nem reinicializam silenciosamente os dados. A tela inicial permite tentar novamente.
 
-## Integração futura
+## Integração futura com backend próprio
+
+O modo Supabase acima conecta diretamente o Flutter à autenticação, ao Postgres e ao Storage do Supabase, com políticas RLS. `ApiClient` continua sendo um ponto de configuração separado para uma possível API NestJS; configurar `API_BASE_URL` não ativa nem substitui o repositório Supabase.
 
 O cliente Dio recebe a URL por configuração externa:
 

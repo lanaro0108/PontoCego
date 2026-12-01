@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/app_controller.dart';
 import '../../app/theme/app_theme.dart';
 import '../../core/data/models.dart';
+import '../../core/network/supabase_config.dart';
 import '../../core/widgets/shared.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -28,9 +29,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Sair da demonstração?'),
-        content: const Text(
-          'Os relatos e sua conta local continuarão salvos neste dispositivo.',
+        title: Text(
+          supabaseConfigured ? 'Sair da conta?' : 'Sair da demonstração?',
+        ),
+        content: Text(
+          supabaseConfigured
+              ? 'Sua conta e seus relatos continuarão salvos online.'
+              : 'Os relatos e sua conta local continuarão salvos neste dispositivo.',
         ),
         actions: [
           TextButton(
@@ -97,17 +102,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             style: const TextStyle(color: Brand.muted, fontSize: 13),
           ),
           const SectionTitle('Seu espaço'),
-          const Card(
+          Card(
             child: ListTile(
-              contentPadding: EdgeInsets.symmetric(
+              contentPadding: const EdgeInsets.symmetric(
                 horizontal: 18,
                 vertical: 12,
               ),
-              leading: Icon(Icons.school_outlined, color: Brand.purple),
-              title: Text('Instituição atual'),
+              leading: const Icon(Icons.school_outlined, color: Brand.purple),
+              title: const Text('Instituição atual'),
               subtitle: Text(
-                demoOrganizationName,
-                style: TextStyle(fontSize: 12, height: 1.8),
+                user.organizationName,
+                style: const TextStyle(fontSize: 12, height: 1.8),
               ),
             ),
           ),
@@ -177,8 +182,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     Icons.privacy_tip_outlined,
                     color: Brand.purple,
                   ),
-                  title: const Text(
-                    'Seus dados nesta demonstração',
+                  title: Text(
+                    supabaseConfigured
+                        ? 'Seus dados na comunidade'
+                        : 'Seus dados nesta demonstração',
                     style: TextStyle(fontSize: 14),
                   ),
                   trailing: const Icon(Icons.chevron_right),
@@ -188,7 +195,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       title: const Text('Você mantém o controle.'),
                       content: const SingleChildScrollView(
                         child: Text(
-                          'Os dados são mantidos somente neste dispositivo, no armazenamento local do aplicativo. Nenhum relato ou foto é enviado à instituição.\n\nUse informações fictícias e evite fotografar pessoas ou dados pessoais. Limpar os dados do aplicativo ou desinstalá-lo remove os registros locais.\n\nA sessão é demonstrativa; não substitui autenticação, autorização ou armazenamento seguros de um produto em produção.',
+                          supabaseConfigured
+                              ? 'Seus relatos e fotos são armazenados online e compartilhados com usuários autorizados da sua instituição. Evite fotografar pessoas, documentos ou dados pessoais. O acesso depende da sua conta e das regras de segurança do serviço.'
+                              : 'Os dados são mantidos somente neste dispositivo, no armazenamento local do aplicativo. Nenhum relato ou foto é enviado à instituição.\n\nUse informações fictícias e evite fotografar pessoas ou dados pessoais. Limpar os dados do aplicativo ou desinstalá-lo remove os registros locais.\n\nA sessão é demonstrativa; não substitui autenticação, autorização ou armazenamento seguros de um produto em produção.',
                         ),
                       ),
                       actions: [
@@ -211,18 +220,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     'Sobre o Ponto Cego',
                     style: TextStyle(fontSize: 14),
                   ),
-                  subtitle: const Text(
-                    'Mobile · versão demonstrativa 0.1.0',
+                  subtitle: Text(
+                    supabaseConfigured
+                        ? 'Mobile · versão 0.1.0'
+                        : 'Mobile · versão demonstrativa 0.1.0',
                     style: TextStyle(fontSize: 11),
                   ),
                   onTap: () => showAboutDialog(
                     context: context,
                     applicationName: 'Ponto Cego',
-                    applicationVersion: '0.1.0 · demonstração local',
+                    applicationVersion: supabaseConfigured
+                        ? '0.1.0'
+                        : '0.1.0 · demonstração local',
                     applicationIcon: brandSymbol(size: 52),
                     children: [
-                      const Text(
-                        'Uma plataforma colaborativa para identificar e acompanhar barreiras de acessibilidade. Piloto SENAI previsto, sujeito à pesquisa e autorização institucional. Não substitui laudos técnicos.',
+                      Text(
+                        supabaseConfigured
+                            ? 'Uma plataforma colaborativa para identificar e acompanhar barreiras de acessibilidade. Os relatos são compartilhados dentro da instituição da sua conta e não substituem laudos técnicos.'
+                            : 'Uma plataforma colaborativa para identificar e acompanhar barreiras de acessibilidade. Piloto SENAI previsto, sujeito à pesquisa e autorização institucional. Não substitui laudos técnicos.',
                       ),
                     ],
                   ),

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/app_controller.dart';
 import '../../app/theme/app_theme.dart';
 import '../../core/data/models.dart';
+import '../../core/network/supabase_config.dart';
 import '../../core/widgets/shared.dart';
 
 class AuthScreen extends ConsumerStatefulWidget {
@@ -82,7 +83,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     const SizedBox(height: 18),
                     Text(
                       widget.register
-                          ? 'Crie uma conta demonstrativa neste dispositivo.'
+                          ? supabaseConfigured
+                                ? 'Crie uma conta para participar da comunidade.'
+                                : 'Crie uma conta demonstrativa neste dispositivo.'
                           : 'Entre para identificar barreiras e acompanhar seus relatos.',
                       style: const TextStyle(color: Brand.muted, height: 1.8),
                     ),
@@ -155,7 +158,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         _busy
                             ? 'Aguarde…'
                             : widget.register
-                            ? 'Criar conta local'
+                            ? supabaseConfigured
+                                  ? 'Criar conta'
+                                  : 'Criar conta local'
                             : 'Entrar',
                       ),
                     ),
@@ -172,7 +177,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                             : 'Criar uma conta',
                       ),
                     ),
-                    if (!widget.register) ...[
+                    if (!widget.register && !supabaseConfigured) ...[
                       const SizedBox(height: 17),
                       OutlinedButton.icon(
                         onPressed: _busy
@@ -197,7 +202,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                     ],
                     const SizedBox(height: 20),
                     const Text(
-                      'Use dados fictícios. Esta conta não é uma autenticação institucional.',
+                      supabaseConfigured
+                          ? 'Use dados adequados. Sua conta e seus relatos serão acessíveis conforme as regras da instituição.'
+                          : 'Use dados fictícios. Esta conta não é uma autenticação institucional.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 11,

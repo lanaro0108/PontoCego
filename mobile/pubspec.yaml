@@ -18,6 +18,7 @@ dependencies:
   image_picker: ^1.2.1
   cryptography: ^2.7.0
   intl: ^0.20.2
+  supabase_flutter: ^2.18.3
 
 dev_dependencies:
   flutter_test:

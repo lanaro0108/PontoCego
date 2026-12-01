@@ -40,19 +40,23 @@ class CommunityUser {
     required this.name,
     required this.email,
     required this.organizationId,
+    this.organizationName = demoOrganizationName,
   });
-  final String id, name, email, organizationId;
+  final String id, name, email, organizationId, organizationName;
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
     'email': email,
     'organizationId': organizationId,
+    'organizationName': organizationName,
   };
   factory CommunityUser.fromJson(Map<String, dynamic> json) => CommunityUser(
     id: json['id'] as String,
     name: json['name'] as String,
     email: json['email'] as String,
     organizationId: json['organizationId'] as String,
+    organizationName:
+        json['organizationName'] as String? ?? demoOrganizationName,
   );
 }
 
@@ -111,16 +115,21 @@ class BarrierReport {
     required this.createdAt,
     required this.updates,
     this.photoBase64,
+    this.photoPath,
+    this.locationSnapshot,
   });
   final String id, organizationId, authorId, locationId, title, description;
   final Category category;
   final ReportStatus status;
   final DateTime createdAt;
   final List<ReportUpdate> updates;
-  final String? photoBase64;
-  Location get location => demoLocations.firstWhere(
-    (l) => l.id == locationId && l.organizationId == organizationId,
-  );
+  final String? photoBase64, photoPath;
+  final Location? locationSnapshot;
+  Location get location =>
+      locationSnapshot ??
+      demoLocations.firstWhere(
+        (l) => l.id == locationId && l.organizationId == organizationId,
+      );
   Uint8List? get photoBytes =>
       photoBase64 == null ? null : base64Decode(photoBase64!);
   Map<String, dynamic> toJson() => {
@@ -135,6 +144,7 @@ class BarrierReport {
     'createdAt': createdAt.toUtc().toIso8601String(),
     'updates': updates.map((u) => u.toJson()).toList(),
     'photoBase64': photoBase64,
+    'photoPath': photoPath,
   };
   factory BarrierReport.fromJson(Map<String, dynamic> j) => BarrierReport(
     id: j['id'] as String,
@@ -150,6 +160,7 @@ class BarrierReport {
         .map((u) => ReportUpdate.fromJson(Map<String, dynamic>.from(u as Map)))
         .toList(),
     photoBase64: j['photoBase64'] as String?,
+    photoPath: j['photoPath'] as String?,
   );
 }
 
