@@ -46,7 +46,7 @@ class DemoRepository implements CommunityRepository {
       if (raw != null) {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
         final schema = decoded['schema'];
-        if ((schema != 1 && schema != 2) ||
+        if ((schema != 1 && schema != 2 && schema != 3) ||
             decoded['accounts'] is! List ||
             decoded['reports'] is! List) {
           throw const FormatException();
@@ -54,15 +54,35 @@ class DemoRepository implements CommunityRepository {
         for (final report in decoded['reports'] as List) {
           BarrierReport.fromJson(Map<String, dynamic>.from(report as Map));
         }
+        var migrated = false;
         if (schema == 1) {
           decoded['schema'] = 2;
           decoded['pointsPerReport'] ??= defaultPointsPerReport;
-          decoded['locations'] ??= demoLocations.map((l) => l.toJson()).toList();
+          decoded['locations'] ??= demoLocations
+              .map((l) => l.toJson())
+              .toList();
           decoded['transactions'] ??= <Map<String, dynamic>>[];
           decoded['partners'] ??= <Map<String, dynamic>>[];
           decoded['offers'] ??= <Map<String, dynamic>>[];
           decoded['redemptions'] ??= <Map<String, dynamic>>[];
+          migrated = true;
         }
+        if (schema != 3) {
+          final reports = decoded['reports'] as List;
+          for (var i = 0; i < reports.length; i++) {
+            final report = Map<String, dynamic>.from(reports[i] as Map);
+            if (report['id'] == 'example-path' &&
+                report['status'] == ReportStatus.resolved.name &&
+                report['assignedPartnerId'] == null &&
+                report['resolutionValidated'] != true) {
+              report['resolutionValidated'] = true;
+              reports[i] = report;
+            }
+          }
+          decoded['schema'] = 3;
+          migrated = true;
+        }
+        if (migrated) await store.write(jsonEncode(decoded));
         _data = decoded;
         return;
       }
@@ -82,6 +102,7 @@ class DemoRepository implements CommunityRepository {
         email: demoPartnerEmail,
         role: UserRole.partner,
         organizationId: demoOrganizationId,
+        partnerCompanyId: 'partner-cafe-paulista',
       );
       final adminUser = const CommunityUser(
         id: 'demo-admin',
@@ -125,6 +146,7 @@ class DemoRepository implements CommunityRepository {
               'Exemplo demonstrativo: desnível na guia rebaixada dificulta a travessia com cadeira de rodas.',
           category: Category.mobility,
           status: ReportStatus.progress,
+          assignedPartnerId: 'partner-cafe-paulista',
           moderationStatus: ModerationStatus.approved,
           expectedPoints: defaultPointsPerReport,
           publicAreaLabel: 'São Paulo · Bela Vista',
@@ -181,6 +203,7 @@ class DemoRepository implements CommunityRepository {
               'Exemplo demonstrativo de piso tátil bloqueado por mobiliário temporário já reorganizado.',
           category: Category.access,
           status: ReportStatus.resolved,
+          resolutionValidated: true,
           moderationStatus: ModerationStatus.approved,
           expectedPoints: defaultPointsPerReport,
           publicAreaLabel: 'São Paulo · Sé',
@@ -208,7 +231,8 @@ class DemoRepository implements CommunityRepository {
           type: PointTransactionType.creditReport,
           amount: defaultPointsPerReport,
           reportId: 'example-entry',
-          note: 'Crédito por relato aprovado: Desnível no acesso à Avenida Paulista',
+          note:
+              'Crédito por relato aprovado: Desnível no acesso à Avenida Paulista',
           createdAt: now.subtract(const Duration(days: 2)),
         ),
         PointTransaction(
@@ -217,7 +241,8 @@ class DemoRepository implements CommunityRepository {
           type: PointTransactionType.creditReport,
           amount: defaultPointsPerReport,
           reportId: 'example-sign',
-          note: 'Crédito por relato aprovado: Sinalização de orientação ausente',
+          note:
+              'Crédito por relato aprovado: Sinalização de orientação ausente',
           createdAt: now.subtract(const Duration(days: 1, hours: 12)),
         ),
         PointTransaction(
@@ -226,7 +251,8 @@ class DemoRepository implements CommunityRepository {
           type: PointTransactionType.creditReport,
           amount: defaultPointsPerReport,
           reportId: 'example-path',
-          note: 'Crédito por relato aprovado: Passagem obstruída na Praça da Sé',
+          note:
+              'Crédito por relato aprovado: Passagem obstruída na Praça da Sé',
           createdAt: now.subtract(const Duration(hours: 12)),
         ),
       ];
@@ -275,8 +301,7 @@ class DemoRepository implements CommunityRepository {
           publicRegionLabel: approvedPartner.publicRegionLabel,
           partnerAccessibilitySummary: approvedPartner.accessibilitySummary,
           title: 'Café filtrado ou chá especial',
-          description:
-              'Voucher simulado de bebida quente no balcão acessível.',
+          description: 'Voucher simulado de bebida quente no balcão acessível.',
           pointsCost: 30,
           stockTotal: 10,
           stockRemaining: 10,
@@ -324,11 +349,30 @@ class DemoRepository implements CommunityRepository {
           usageTerms: 'Retirada única por pessoa participante.',
           accessibilityInfo: 'Impressão em fonte 18 pt e alto contraste.',
           isActive: true,
+          audience: RewardAudience.community,
+        ),
+        PartnerOffer(
+          id: 'offer-company-access-review',
+          partnerId: approvedPartner.id,
+          companyName: approvedPartner.companyName,
+          city: approvedPartner.city,
+          publicRegionLabel: approvedPartner.publicRegionLabel,
+          partnerAccessibilitySummary: approvedPartner.accessibilitySummary,
+          title: 'Consultoria de acessibilidade',
+          description: 'Sessão de orientação para empresas parceiras.',
+          pointsCost: 40,
+          stockTotal: 3,
+          stockRemaining: 3,
+          validUntil: now.add(const Duration(days: 60)),
+          usageTerms: 'Agendamento prévio obrigatório.',
+          accessibilityInfo: 'Atendimento remoto acessível.',
+          isActive: true,
+          audience: RewardAudience.partner,
         ),
       ];
 
       final initial = {
-        'schema': 2,
+        'schema': 3,
         'pointsPerReport': defaultPointsPerReport,
         'accounts': [
           for (final u in [ana, partnerUser, adminUser, peerLucas, peerBia])
@@ -459,6 +503,67 @@ class DemoRepository implements CommunityRepository {
   }
 
   @override
+  Future<CommunityUser?> signUpPartner({
+    required String name,
+    required String email,
+    required String password,
+    required String companyName,
+    required String documentId,
+    required String city,
+    required String commercialContact,
+    required String accessibilitySummary,
+  }) async {
+    final user = await signUp(name, email, password);
+    await submitPartnerApplication(
+      companyName: companyName,
+      documentId: documentId,
+      city: city,
+      neighborhood: '',
+      commercialContact: commercialContact,
+      responsibleName: name,
+      accessibilitySummary: accessibilitySummary,
+    );
+    return user;
+  }
+
+  @override
+  Future<void> createAdminAccount(
+    String name,
+    String email,
+    String password,
+  ) async {
+    final caller = await _requireUser();
+    if (caller.role != UserRole.admin)
+      throw const AppFailure(
+        'Somente um administrador conectado pode criar outra conta administrativa.',
+      );
+    final error =
+        requiredText(name, min: 2, max: 80) ??
+        validateEmail(email) ??
+        validatePassword(password);
+    if (error != null) throw AppFailure(error);
+    final normalized = email.trim().toLowerCase();
+    final salt = base64Encode(
+      List.generate(16, (_) => Random.secure().nextInt(256)),
+    );
+    final hash = await _derive(password, salt);
+    await _mutate((data) {
+      final accounts = data['accounts'] as List;
+      if (accounts.any((a) => (a as Map)['email'] == normalized))
+        throw const AppFailure('Este e-mail já possui uma conta.');
+      final id = _id();
+      final admin = CommunityUser(
+        id: id,
+        name: name.trim(),
+        email: normalized,
+        role: UserRole.admin,
+        organizationId: caller.organizationId,
+      );
+      accounts.add({...admin.toJson(), 'salt': salt, 'passwordHash': hash});
+    });
+  }
+
+  @override
   Future<void> signOut() => _mutate((data) {
     data['session'] = null;
   });
@@ -499,48 +604,114 @@ class DemoRepository implements CommunityRepository {
   @override
   Future<List<BarrierReport>> listReports() async {
     final user = await _requireUser();
-    final all = (_data!['reports'] as List)
-        .map((r) => BarrierReport.fromJson(Map<String, dynamic>.from(r as Map)))
-        .where((r) => r.organizationId == user.organizationId)
-        .where(
-          (r) =>
-              r.authorId == user.id ||
-              user.role == UserRole.admin ||
-              r.moderationStatus == ModerationStatus.approved,
+    final myPartner = (_data!['partners'] as List)
+        .map(
+          (p) => PartnerCompany.fromJson(Map<String, dynamic>.from(p as Map)),
         )
-        .map((r) {
-          if (r.canViewPrivateDetails(user)) return r;
-          // Preserve privacy of exact location and photos for other community users.
-          return BarrierReport(
-            id: r.id,
-            organizationId: r.organizationId,
-            authorId: 'anonymous',
-            locationId: r.locationId,
-            title: r.title,
-            description: r.description,
-            category: r.category,
-            status: r.status,
-            moderationStatus: r.moderationStatus,
-            expectedPoints: r.expectedPoints,
-            moderationNote: r.moderationNote,
-            duplicateOfReportId: r.duplicateOfReportId,
-            publicAreaLabel: r.publicAreaLabel,
-            exactLocationDetail: null,
-            isOwn: false,
-            createdAt: r.createdAt,
-            updates: r.updates,
-            photoBase64: null,
-            photoPath: null,
-            locationSnapshot: Location(
-              r.locationId,
-              r.publicAreaLabel,
-              r.publicAreaLabel,
-              organizationId: r.organizationId,
-            ),
-          );
-        })
-        .toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        .where((p) => p.ownerUserId == user.id)
+        .firstOrNull;
+    final all =
+        (_data!['reports'] as List)
+            .map(
+              (r) =>
+                  BarrierReport.fromJson(Map<String, dynamic>.from(r as Map)),
+            )
+            .where((r) => r.organizationId == user.organizationId)
+            .where(
+              (r) =>
+                  r.authorId == user.id ||
+                  user.role == UserRole.admin ||
+                  (myPartner != null && r.assignedPartnerId == myPartner.id) ||
+                  r.moderationStatus == ModerationStatus.approved,
+            )
+            .map((r) {
+              final assigned =
+                  myPartner != null && r.assignedPartnerId == myPartner.id;
+              final communityStatus =
+                  user.role == UserRole.user &&
+                      r.status == ReportStatus.resolved &&
+                      !r.resolutionValidated
+                  ? ReportStatus.progress
+                  : r.status;
+              final visibleUpdates =
+                  !r.resolutionValidated &&
+                      user.role != UserRole.admin &&
+                      !assigned
+                  ? r.updates
+                        .map(
+                          (update) => update.status == ReportStatus.resolved
+                              ? ReportUpdate(
+                                  status: ReportStatus.progress,
+                                  note: update.note,
+                                  at: update.at,
+                                  actorId: update.actorId,
+                                )
+                              : update,
+                        )
+                        .toList()
+                  : r.updates;
+              if (r.canViewPrivateDetails(user) || assigned) {
+                return BarrierReport(
+                  id: r.id,
+                  organizationId: r.organizationId,
+                  authorId: r.authorId,
+                  locationId: r.locationId,
+                  title: r.title,
+                  description: r.description,
+                  category: r.category,
+                  status: communityStatus,
+                  priority: r.priority,
+                  moderationStatus: r.moderationStatus,
+                  expectedPoints: r.expectedPoints,
+                  moderationNote: r.moderationNote,
+                  duplicateOfReportId: r.duplicateOfReportId,
+                  publicAreaLabel: r.publicAreaLabel,
+                  exactLocationDetail: r.exactLocationDetail,
+                  isOwn: r.isOwn,
+                  isAssignedToViewer: assigned,
+                  assignedPartnerId: r.assignedPartnerId,
+                  resolutionValidated: r.resolutionValidated,
+                  createdAt: r.createdAt,
+                  updates: visibleUpdates,
+                  photoBase64: r.photoBase64,
+                  photoPath: r.photoPath,
+                  locationSnapshot: r.locationSnapshot,
+                );
+              }
+              // Preserve privacy of exact location and photos for other community users.
+              return BarrierReport(
+                id: r.id,
+                organizationId: r.organizationId,
+                authorId: 'anonymous',
+                locationId: r.locationId,
+                title: r.title,
+                description: r.description,
+                category: r.category,
+                status: communityStatus,
+                priority: r.priority,
+                moderationStatus: r.moderationStatus,
+                expectedPoints: r.expectedPoints,
+                moderationNote: r.moderationNote,
+                duplicateOfReportId: r.duplicateOfReportId,
+                publicAreaLabel: r.publicAreaLabel,
+                exactLocationDetail: null,
+                isOwn: false,
+                createdAt: r.createdAt,
+                updates: visibleUpdates,
+                photoBase64: null,
+                photoPath: null,
+                locationSnapshot: Location(
+                  r.locationId,
+                  r.publicAreaLabel,
+                  r.publicAreaLabel,
+                  organizationId: r.organizationId,
+                ),
+                assignedPartnerId: r.assignedPartnerId,
+                resolutionValidated: r.resolutionValidated,
+              );
+            })
+            .toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return all;
   }
 
@@ -551,6 +722,9 @@ class DemoRepository implements CommunityRepository {
   @override
   Future<BarrierReport> createReport(NewReport input) async {
     final user = await _requireUser();
+    if (user.role != UserRole.user) {
+      throw const AppFailure('Somente a comunidade pode criar relatos.');
+    }
     final error =
         requiredText(input.title, min: 5, max: 100) ??
         requiredText(input.description, min: 15, max: 2000);
@@ -581,7 +755,9 @@ class DemoRepository implements CommunityRepository {
         throw const AppFailure('A sessão mudou. Entre novamente.');
       }
       final storedLocations = data['locations'] as List;
-      if (!storedLocations.any((l) => (l as Map)['id'] == resolvedLocation.id)) {
+      if (!storedLocations.any(
+        (l) => (l as Map)['id'] == resolvedLocation.id,
+      )) {
         storedLocations.add(resolvedLocation.toJson());
       }
       final points =
@@ -609,6 +785,7 @@ class DemoRepository implements CommunityRepository {
             note:
                 'Salvo neste dispositivo. Aguardando validação; nenhum envio ao servidor foi realizado.',
             at: now,
+            actorId: user.id,
           ),
         ],
       );
@@ -653,7 +830,8 @@ class DemoRepository implements CommunityRepository {
               ModerationStatus.rejected => 'Relato rejeitado pela moderação.',
               ModerationStatus.duplicate =>
                 'Relato marcado como duplicado pela moderação.',
-              ModerationStatus.pending => 'Andamento atualizado pela moderação.',
+              ModerationStatus.pending =>
+                'Andamento atualizado pela moderação.',
             };
 
       final updated = BarrierReport(
@@ -665,6 +843,7 @@ class DemoRepository implements CommunityRepository {
         description: current.description,
         category: current.category,
         status: nextResolution,
+        priority: current.priority,
         moderationStatus: moderationStatus,
         expectedPoints: current.expectedPoints,
         moderationNote: note.trim().isEmpty
@@ -681,7 +860,12 @@ class DemoRepository implements CommunityRepository {
         locationSnapshot: current.locationSnapshot,
         updates: [
           ...current.updates,
-          ReportUpdate(status: nextResolution, note: effectiveNote, at: now),
+          ReportUpdate(
+            status: nextResolution,
+            note: effectiveNote,
+            at: now,
+            actorId: user.id,
+          ),
         ],
       );
       reports[idx] = updated.toJson();
@@ -713,6 +897,319 @@ class DemoRepository implements CommunityRepository {
   }
 
   @override
+  Future<void> updateOwnPendingReport(
+    String reportId,
+    NewReport input, {
+    required bool removePhoto,
+  }) async {
+    final user = await _requireUser();
+    if (user.role != UserRole.user) {
+      throw const AppFailure('Somente a comunidade pode editar relatos.');
+    }
+    final error =
+        requiredText(input.title, min: 5, max: 100) ??
+        requiredText(input.description, min: 15, max: 2000);
+    if (error != null) throw AppFailure(error);
+    if ((input.exactLocationDetail?.trim().length ?? 0) > 140) {
+      throw const AppFailure(
+        'A referência privada deve ter no máximo 140 caracteres.',
+      );
+    }
+    if (removePhoto && input.photoBase64 != null) {
+      throw const AppFailure('Remova a foto selecionada antes de salvar.');
+    }
+    if (input.photoBase64 != null) {
+      try {
+        if (base64Decode(input.photoBase64!).length > 1024 * 1024) {
+          throw const FormatException();
+        }
+      } catch (_) {
+        throw const AppFailure('A imagem deve ser válida e ter até 1 MB.');
+      }
+    }
+    final locations = await listLocations();
+    final resolvedLocation =
+        input.location ??
+        locations
+            .where((location) => location.id == input.locationId)
+            .firstOrNull;
+    if (resolvedLocation == null ||
+        resolvedLocation.organizationId != user.organizationId) {
+      throw const AppFailure('Escolha um local válido pelo OpenStreetMap.');
+    }
+    await _mutate((data) {
+      final reports = data['reports'] as List;
+      final index = reports.indexWhere((r) => (r as Map)['id'] == reportId);
+      if (index < 0) throw const AppFailure('Relato não encontrado.');
+      final row = Map<String, dynamic>.from(reports[index] as Map);
+      if (row['authorId'] != user.id ||
+          row['moderationStatus'] != ModerationStatus.pending.name ||
+          row['status'] != ReportStatus.open.name ||
+          row['assignedPartnerId'] != null ||
+          row['resolutionValidated'] == true) {
+        throw const AppFailure(
+          'Somente relatos próprios pendentes podem ser editados.',
+        );
+      }
+      final storedLocations = data['locations'] as List;
+      if (!storedLocations.any(
+        (location) => (location as Map)['id'] == resolvedLocation.id,
+      )) {
+        storedLocations.add(resolvedLocation.toJson());
+      }
+      row['title'] = input.title.trim();
+      row['description'] = input.description.trim();
+      row['category'] = input.category.name;
+      row['locationId'] = resolvedLocation.id;
+      row['locationSnapshot'] = resolvedLocation.toJson();
+      row['publicAreaLabel'] = resolvedLocation.publicAreaLabel;
+      row['exactLocationDetail'] =
+          input.exactLocationDetail?.trim().isEmpty ?? true
+          ? null
+          : input.exactLocationDetail!.trim();
+      if (removePhoto) {
+        row['photoBase64'] = null;
+        row['photoPath'] = null;
+      } else if (input.photoBase64 != null) {
+        row['photoBase64'] = input.photoBase64;
+      }
+      final now = DateTime.now().toUtc();
+      final updates = List<Map<String, dynamic>>.from(
+        (row['updates'] as List).map(
+          (u) => Map<String, dynamic>.from(u as Map),
+        ),
+      );
+      updates.add({
+        'status': row['status'],
+        'note': 'Relato editado pelo autor.',
+        'at': now.toIso8601String(),
+        'actorId': user.id,
+      });
+      row['updates'] = updates;
+      reports[index] = row;
+    });
+  }
+
+  @override
+  Future<void> deleteOwnPendingReport(String reportId) async {
+    final user = await _requireUser();
+    if (user.role != UserRole.user)
+      throw const AppFailure('Somente a comunidade pode excluir relatos.');
+    await _mutate((data) {
+      final reports = data['reports'] as List;
+      final index = reports.indexWhere((r) => (r as Map)['id'] == reportId);
+      if (index < 0) throw const AppFailure('Relato não encontrado.');
+      final report = BarrierReport.fromJson(
+        Map<String, dynamic>.from(reports[index] as Map),
+      );
+      if (report.authorId != user.id ||
+          report.moderationStatus != ModerationStatus.pending)
+        throw const AppFailure(
+          'Somente relatos próprios pendentes podem ser excluídos.',
+        );
+      reports.removeAt(index);
+    });
+  }
+
+  @override
+  Future<void> setReportPriority(
+    String reportId,
+    ReportPriority priority,
+  ) async {
+    final user = await _requireUser();
+    if (user.role != UserRole.admin)
+      throw const AppFailure('Only administrators can set report priority.');
+    await _mutate((data) {
+      final reports = data['reports'] as List;
+      final index = reports.indexWhere((r) => (r as Map)['id'] == reportId);
+      if (index < 0) throw const AppFailure('Report not found.');
+      final row = Map<String, dynamic>.from(reports[index] as Map);
+      if (row['organizationId'] != user.organizationId)
+        throw const AppFailure('Report belongs to another organization.');
+      row['priority'] = priority.name;
+      final updates = List<Map<String, dynamic>>.from(
+        (row['updates'] as List).map(
+          (u) => Map<String, dynamic>.from(u as Map),
+        ),
+      );
+      updates.add({
+        'status': row['status'],
+        'note': 'Priority changed to ${priority.label}.',
+        'at': DateTime.now().toUtc().toIso8601String(),
+        'actorId': user.id,
+      });
+      row['updates'] = updates;
+      reports[index] = row;
+    });
+  }
+
+  @override
+  Future<void> assignReport(String reportId, String partnerId) async {
+    final user = await _requireUser();
+    if (user.role != UserRole.admin)
+      throw const AppFailure('Apenas admins podem encaminhar relatos.');
+    await _mutate((data) {
+      final reports = data['reports'] as List;
+      final index = reports.indexWhere((r) => (r as Map)['id'] == reportId);
+      if (index < 0) throw const AppFailure('Relato não encontrado.');
+      final row = Map<String, dynamic>.from(reports[index] as Map);
+      final company = (data['partners'] as List)
+          .map(
+            (p) => PartnerCompany.fromJson(Map<String, dynamic>.from(p as Map)),
+          )
+          .where((p) => p.id == partnerId)
+          .firstOrNull;
+      final report = BarrierReport.fromJson(row);
+      if (company == null ||
+          company.organizationId != report.organizationId ||
+          company.approvalStatus != PartnerApprovalStatus.approved ||
+          report.moderationStatus != ModerationStatus.approved)
+        throw const AppFailure(
+          'A empresa e o relato precisam estar aprovados na mesma organização.',
+        );
+      final now = DateTime.now().toUtc();
+      row['assignedPartnerId'] = partnerId;
+      row['status'] = ReportStatus.review.name;
+      row['resolutionValidated'] = false;
+      final updates = List<Map<String, dynamic>>.from(
+        (row['updates'] as List).map(
+          (u) => Map<String, dynamic>.from(u as Map),
+        ),
+      );
+      updates.add({
+        'status': ReportStatus.review.name,
+        'note': 'Relato encaminhado à empresa responsável.',
+        'at': now.toIso8601String(),
+        'actorId': user.id,
+      });
+      row['updates'] = updates;
+      reports[index] = row;
+    });
+  }
+
+  @override
+  Future<void> updateAssignedReport(
+    String reportId,
+    ReportStatus status,
+    String note,
+  ) async {
+    final user = await _requireUser();
+    if (user.role != UserRole.partner ||
+        !{ReportStatus.progress, ReportStatus.resolved}.contains(status))
+      throw const AppFailure(
+        'Somente empresas aprovadas podem atualizar para em andamento ou concluído.',
+      );
+    await _mutate((data) {
+      final company = (data['partners'] as List)
+          .map(
+            (p) => PartnerCompany.fromJson(Map<String, dynamic>.from(p as Map)),
+          )
+          .where(
+            (p) =>
+                p.ownerUserId == user.id &&
+                p.approvalStatus == PartnerApprovalStatus.approved,
+          )
+          .firstOrNull;
+      final reports = data['reports'] as List;
+      final index = reports.indexWhere((r) => (r as Map)['id'] == reportId);
+      if (company == null || index < 0)
+        throw const AppFailure('Empresa ou relato não encontrado.');
+      final row = Map<String, dynamic>.from(reports[index] as Map);
+      if (row['assignedPartnerId'] != company.id ||
+          row['moderationStatus'] != ModerationStatus.approved.name ||
+          row['status'] == ReportStatus.resolved.name)
+        throw const AppFailure(
+          'Este relato não está atribuído à sua empresa ou já foi concluído.',
+        );
+      final now = DateTime.now().toUtc();
+      row['status'] = status.name;
+      row['resolutionValidated'] = false;
+      final updates = List<Map<String, dynamic>>.from(
+        (row['updates'] as List).map(
+          (u) => Map<String, dynamic>.from(u as Map),
+        ),
+      );
+      updates.add({
+        'status': status.name,
+        'note': note.trim().isEmpty
+            ? 'Andamento atualizado pela empresa.'
+            : note.trim(),
+        'at': now.toIso8601String(),
+        'actorId': user.id,
+      });
+      row['updates'] = updates;
+      reports[index] = row;
+    });
+  }
+
+  @override
+  Future<bool> validateResolution(String reportId) async {
+    final user = await _requireUser();
+    if (user.role != UserRole.admin)
+      throw const AppFailure('Apenas admins podem validar conclusões.');
+    return _mutate((data) {
+      final reports = data['reports'] as List;
+      final index = reports.indexWhere((r) => (r as Map)['id'] == reportId);
+      if (index < 0) throw const AppFailure('Relato não encontrado.');
+      final row = Map<String, dynamic>.from(reports[index] as Map);
+      if (row['status'] != ReportStatus.resolved.name ||
+          row['assignedPartnerId'] == null)
+        throw const AppFailure('Não há conclusão pendente para validar.');
+      if (row['resolutionValidated'] == true) {
+        return false;
+      }
+      final company = (data['partners'] as List)
+          .map(
+            (p) => PartnerCompany.fromJson(Map<String, dynamic>.from(p as Map)),
+          )
+          .where(
+            (p) =>
+                p.id == row['assignedPartnerId'] &&
+                p.approvalStatus == PartnerApprovalStatus.approved,
+          )
+          .firstOrNull;
+      if (company == null)
+        throw const AppFailure('Empresa atribuída não está aprovada.');
+      final txs = data['transactions'] as List;
+      final exists = txs.any(
+        (t) =>
+            (t as Map)['type'] == PointTransactionType.creditResolution.name &&
+            t['reportId'] == reportId,
+      );
+      final now = DateTime.now().toUtc();
+      if (!exists)
+        txs.add(
+          PointTransaction(
+            id: _id(),
+            userId: company.ownerUserId,
+            type: PointTransactionType.creditResolution,
+            amount:
+                (data['pointsPerResolvedReport'] as num?)?.toInt() ??
+                defaultPointsPerReport,
+            reportId: reportId,
+            note: 'Crédito por barreira resolvida: ${row['title']}',
+            createdAt: now,
+          ).toJson(),
+        );
+      row['resolutionValidated'] = true;
+      final updates = List<Map<String, dynamic>>.from(
+        (row['updates'] as List).map(
+          (u) => Map<String, dynamic>.from(u as Map),
+        ),
+      );
+      updates.add({
+        'status': ReportStatus.resolved.name,
+        'note': 'Conclusão validada pela administração.',
+        'at': now.toIso8601String(),
+        'actorId': user.id,
+      });
+      row['updates'] = updates;
+      reports[index] = row;
+      return !exists;
+    });
+  }
+
+  @override
   Future<int> updatePointsPerReport(int points) async {
     final user = await _requireUser();
     if (user.role != UserRole.admin) {
@@ -730,15 +1227,33 @@ class DemoRepository implements CommunityRepository {
   }
 
   @override
+  Future<int> updatePointsPerResolution(int points) async {
+    final user = await _requireUser();
+    if (user.role != UserRole.admin)
+      throw const AppFailure(
+        'Somente administradores podem configurar pontos.',
+      );
+    if (points <= 0 || points > 10000)
+      throw const AppFailure('Informe uma pontuação entre 1 e 10000.');
+    return _mutate((data) {
+      data['pointsPerResolvedReport'] = points;
+      return points;
+    });
+  }
+
+  @override
   Future<List<PointTransaction>> listPointTransactions() async {
     final user = await _requireUser();
-    final txs = (_data!['transactions'] as List)
-        .map(
-          (t) => PointTransaction.fromJson(Map<String, dynamic>.from(t as Map)),
-        )
-        .where((t) => t.userId == user.id)
-        .toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final txs =
+        (_data!['transactions'] as List)
+            .map(
+              (t) => PointTransaction.fromJson(
+                Map<String, dynamic>.from(t as Map),
+              ),
+            )
+            .where((t) => t.userId == user.id)
+            .toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return txs;
   }
 
@@ -758,7 +1273,10 @@ class DemoRepository implements CommunityRepository {
           .where(
             (t) =>
                 t.userId == acc.id &&
-                t.type == PointTransactionType.creditReport,
+                t.type ==
+                    (acc.role == UserRole.partner
+                        ? PointTransactionType.creditResolution
+                        : PointTransactionType.creditReport),
           )
           .toList();
       final earned = credits.fold<int>(0, (sum, t) => sum + t.amount);
@@ -801,6 +1319,7 @@ class DemoRepository implements CommunityRepository {
     final entries = <LeaderboardEntry>[];
     var pos = 1;
     for (final item in stats) {
+      if (item.user.role == UserRole.admin) continue;
       if (item.earnedPoints <= 0 && item.user.id != current?.id) continue;
       final isMe = item.user.id == current?.id;
       final alias = (item.user.rankingVisible || isMe)
@@ -822,6 +1341,17 @@ class DemoRepository implements CommunityRepository {
   @override
   Future<UserWallet> getWallet() async {
     final user = await _requireUser();
+    if (user.role == UserRole.admin)
+      return UserWallet(
+        availableBalance: 0,
+        earnedPoints: 0,
+        spentPoints: 0,
+        refundedPoints: 0,
+        pointsPerApprovedReport: _pointsPerReport,
+        pointsPerResolvedReport:
+            (_data!['pointsPerResolvedReport'] as num?)?.toInt() ??
+            defaultPointsPerReport,
+      );
     final txs = (_data!['transactions'] as List)
         .map(
           (t) => PointTransaction.fromJson(Map<String, dynamic>.from(t as Map)),
@@ -830,7 +1360,13 @@ class DemoRepository implements CommunityRepository {
         .toList();
     final available = txs.fold<int>(0, (sum, t) => sum + t.amount);
     final earned = txs
-        .where((t) => t.type == PointTransactionType.creditReport)
+        .where(
+          (t) =>
+              t.type ==
+              (user.role == UserRole.partner
+                  ? PointTransactionType.creditResolution
+                  : PointTransactionType.creditReport),
+        )
         .fold<int>(0, (sum, t) => sum + t.amount);
     final spent = txs
         .where((t) => t.type == PointTransactionType.debitRedemption)
@@ -848,17 +1384,28 @@ class DemoRepository implements CommunityRepository {
       rankPosition: myEntry?.rankPosition,
       approvedReportsCount: myEntry?.approvedReportsCount ?? 0,
       pointsPerApprovedReport: _pointsPerReport,
+      pointsPerResolvedReport:
+          (_data!['pointsPerResolvedReport'] as num?)?.toInt() ??
+          defaultPointsPerReport,
     );
   }
 
   @override
   Future<List<PartnerOffer>> listActiveCatalog() async {
+    final user = await _requireUser();
     final partners = {
       for (final raw in (_data!['partners'] as List))
         (raw as Map)['id'] as String: PartnerCompany.fromJson(
           Map<String, dynamic>.from(raw),
         ),
     };
+    if (user.role == UserRole.partner &&
+        !partners.values.any(
+          (p) =>
+              p.ownerUserId == user.id &&
+              p.approvalStatus == PartnerApprovalStatus.approved,
+        ))
+      return const [];
     final now = DateTime.now().toUtc();
     return (_data!['offers'] as List)
         .map((o) => PartnerOffer.fromJson(Map<String, dynamic>.from(o as Map)))
@@ -866,6 +1413,10 @@ class DemoRepository implements CommunityRepository {
           final p = partners[o.partnerId];
           return p != null &&
               p.approvalStatus == PartnerApprovalStatus.approved &&
+              o.audience ==
+                  (user.role == UserRole.partner
+                      ? RewardAudience.partner
+                      : RewardAudience.community) &&
               o.isActive &&
               o.stockRemaining > 0 &&
               o.validUntil.isAfter(now);
@@ -877,6 +1428,8 @@ class DemoRepository implements CommunityRepository {
   @override
   Future<List<ServiceRedemption>> listMyRedemptions() async {
     final user = await _requireUser();
+    if (user.role == UserRole.admin)
+      throw const AppFailure('Administradores não podem resgatar recompensas.');
     return (_data!['redemptions'] as List)
         .map(
           (r) =>
@@ -888,11 +1441,26 @@ class DemoRepository implements CommunityRepository {
   }
 
   @override
+  Future<List<ServiceRedemption>> listAllRedemptionsForAdmin() async {
+    final user = await _requireUser();
+    if (user.role != UserRole.admin) return const [];
+    return (_data!['redemptions'] as List)
+        .map(
+          (r) =>
+              ServiceRedemption.fromJson(Map<String, dynamic>.from(r as Map)),
+        )
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  }
+
+  @override
   Future<ServiceRedemption> redeemOffer({
     required String offerId,
     required String idempotencyKey,
   }) async {
     final user = await _requireUser();
+    if (user.role == UserRole.admin)
+      throw const AppFailure('Administradores não podem resgatar recompensas.');
     if (idempotencyKey.trim().isEmpty) {
       throw const AppFailure('Chave de solicitação inválida.');
     }
@@ -917,6 +1485,21 @@ class DemoRepository implements CommunityRepository {
       final offer = PartnerOffer.fromJson(
         Map<String, dynamic>.from(offers[offerIdx] as Map),
       );
+      if (user.role == UserRole.partner &&
+          !(data['partners'] as List)
+              .map(
+                (p) => PartnerCompany.fromJson(
+                  Map<String, dynamic>.from(p as Map),
+                ),
+              )
+              .any(
+                (p) =>
+                    p.ownerUserId == user.id &&
+                    p.approvalStatus == PartnerApprovalStatus.approved,
+              ))
+        throw const AppFailure(
+          'A empresa precisa estar aprovada para resgatar recompensas.',
+        );
 
       final partnerRaw = (data['partners'] as List)
           .where((p) => (p as Map)['id'] == offer.partnerId)
@@ -930,6 +1513,13 @@ class DemoRepository implements CommunityRepository {
       if (partner.approvalStatus != PartnerApprovalStatus.approved) {
         throw const AppFailure('Esta empresa parceira ainda não foi aprovada.');
       }
+      if (offer.audience !=
+          (user.role == UserRole.partner
+              ? RewardAudience.partner
+              : RewardAudience.community))
+        throw const AppFailure(
+          'Esta recompensa não está disponível para o seu perfil.',
+        );
       final now = DateTime.now().toUtc();
       if (!offer.isActive || !offer.validUntil.isAfter(now)) {
         throw const AppFailure('Esta oferta expirou ou foi pausada.');
@@ -969,7 +1559,8 @@ class DemoRepository implements CommunityRepository {
       );
       offers[offerIdx] = updatedOffer.toJson();
 
-      final expiresAt = offer.validUntil.isBefore(now.add(const Duration(days: 30)))
+      final expiresAt =
+          offer.validUntil.isBefore(now.add(const Duration(days: 30)))
           ? offer.validUntil
           : now.add(const Duration(days: 30));
 
@@ -1014,7 +1605,9 @@ class DemoRepository implements CommunityRepository {
     final user = await _requireUser();
     return _mutate((data) {
       final redemptions = data['redemptions'] as List;
-      final idx = redemptions.indexWhere((r) => (r as Map)['id'] == redemptionId);
+      final idx = redemptions.indexWhere(
+        (r) => (r as Map)['id'] == redemptionId,
+      );
       if (idx < 0) throw const AppFailure('Resgate não encontrado.');
       final current = ServiceRedemption.fromJson(
         Map<String, dynamic>.from(redemptions[idx] as Map),
@@ -1142,6 +1735,129 @@ class DemoRepository implements CommunityRepository {
         .map((o) => PartnerOffer.fromJson(Map<String, dynamic>.from(o as Map)))
         .where((o) => o.partnerId == mine.id)
         .toList();
+  }
+
+  @override
+  Future<List<PartnerOffer>> listOrganizationRewards() async {
+    final user = await _requireUser();
+    if (user.role != UserRole.admin) return const [];
+    return (_data!['offers'] as List)
+        .map((o) => PartnerOffer.fromJson(Map<String, dynamic>.from(o as Map)))
+        .toList();
+  }
+
+  @override
+  Future<PartnerOffer> saveOrganizationReward({
+    String? offerId,
+    required String partnerId,
+    required RewardAudience audience,
+    required String title,
+    required String description,
+    required int pointsCost,
+    required int stockTotal,
+    required DateTime validUntil,
+    required String usageTerms,
+    required String accessibilityInfo,
+    required bool isActive,
+  }) async {
+    final user = await _requireUser();
+    if (user.role != UserRole.admin)
+      throw const AppFailure(
+        'Somente administradores podem gerenciar recompensas.',
+      );
+    final error =
+        requiredText(title, min: 3, max: 120) ??
+        requiredText(description, min: 10, max: 1000) ??
+        requiredText(usageTerms, min: 5, max: 1000) ??
+        requiredText(accessibilityInfo, min: 5, max: 500);
+    if (error != null || pointsCost <= 0 || stockTotal < 0)
+      throw AppFailure(error ?? 'Custo ou estoque inválido.');
+    return _mutate((data) {
+      final partner = (data['partners'] as List)
+          .map(
+            (p) => PartnerCompany.fromJson(Map<String, dynamic>.from(p as Map)),
+          )
+          .where(
+            (p) =>
+                p.id == partnerId &&
+                p.organizationId == user.organizationId &&
+                p.approvalStatus == PartnerApprovalStatus.approved,
+          )
+          .firstOrNull;
+      if (partner == null)
+        throw const AppFailure(
+          'Selecione uma empresa aprovada da organização.',
+        );
+      final offers = data['offers'] as List;
+      final index = offerId == null
+          ? -1
+          : offers.indexWhere((o) => (o as Map)['id'] == offerId);
+      final old = index < 0
+          ? null
+          : PartnerOffer.fromJson(
+              Map<String, dynamic>.from(offers[index] as Map),
+            );
+      final saved = PartnerOffer(
+        id: old?.id ?? _id(),
+        partnerId: partner.id,
+        companyName: partner.companyName,
+        city: partner.city,
+        publicRegionLabel: partner.publicRegionLabel,
+        partnerAccessibilitySummary: partner.accessibilitySummary,
+        title: title.trim(),
+        description: description.trim(),
+        pointsCost: pointsCost,
+        stockTotal: stockTotal,
+        stockRemaining: old == null
+            ? stockTotal
+            : min(old.stockRemaining, stockTotal),
+        validUntil: validUntil.toUtc(),
+        usageTerms: usageTerms.trim(),
+        accessibilityInfo: accessibilityInfo.trim(),
+        isActive: isActive,
+        audience: audience,
+      );
+      if (index < 0)
+        offers.add(saved.toJson());
+      else
+        offers[index] = saved.toJson();
+      return saved;
+    });
+  }
+
+  @override
+  Future<void> deleteOrganizationReward(String offerId) async {
+    final user = await _requireUser();
+    if (user.role != UserRole.admin)
+      throw const AppFailure(
+        'Somente administradores podem excluir recompensas.',
+      );
+    await _mutate((data) {
+      final offers = data['offers'] as List;
+      final index = offers.indexWhere((o) => (o as Map)['id'] == offerId);
+      if (index < 0) throw const AppFailure('Recompensa não encontrada.');
+      final current = PartnerOffer.fromJson(
+        Map<String, dynamic>.from(offers[index] as Map),
+      );
+      offers[index] = PartnerOffer(
+        id: current.id,
+        partnerId: current.partnerId,
+        companyName: current.companyName,
+        city: current.city,
+        publicRegionLabel: current.publicRegionLabel,
+        partnerAccessibilitySummary: current.partnerAccessibilitySummary,
+        title: current.title,
+        description: current.description,
+        pointsCost: current.pointsCost,
+        stockTotal: current.stockTotal,
+        stockRemaining: current.stockRemaining,
+        validUntil: current.validUntil,
+        usageTerms: current.usageTerms,
+        accessibilityInfo: current.accessibilityInfo,
+        isActive: false,
+        audience: current.audience,
+      ).toJson();
+    });
   }
 
   @override
@@ -1276,12 +1992,15 @@ class DemoRepository implements CommunityRepository {
       );
       partners[idx] = updated.toJson();
 
-      if (decision == PartnerApprovalStatus.approved) {
-        for (final raw in data['accounts'] as List) {
-          final acc = raw as Map;
-          if (acc['id'] == existing.ownerUserId && acc['role'] != 'admin') {
-            acc['role'] = UserRole.partner.name;
-          }
+      for (final raw in data['accounts'] as List) {
+        final acc = raw as Map;
+        if (acc['id'] == existing.ownerUserId && acc['role'] != 'admin') {
+          acc['role'] = decision == PartnerApprovalStatus.approved
+              ? UserRole.partner.name
+              : UserRole.user.name;
+          acc['partnerCompanyId'] = decision == PartnerApprovalStatus.approved
+              ? existing.id
+              : null;
         }
       }
       return updated;
@@ -1414,7 +2133,9 @@ class DemoRepository implements CommunityRepository {
         Map<String, dynamic>.from(redemptions[idx] as Map),
       );
       if (current.partnerId != partner.id) {
-        throw const AppFailure('Este código pertence a outra empresa parceira.');
+        throw const AppFailure(
+          'Este código pertence a outra empresa parceira.',
+        );
       }
       if (current.status == RedemptionStatus.used) {
         throw const AppFailure('Este código já foi utilizado.');

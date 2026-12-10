@@ -9,7 +9,9 @@ import '../../core/network/supabase_config.dart';
 import '../../core/widgets/shared.dart';
 
 class NewReportScreen extends ConsumerStatefulWidget {
-  const NewReportScreen({super.key});
+  const NewReportScreen({super.key, this.editingReport});
+  final BarrierReport? editingReport;
+
   @override
   ConsumerState<NewReportScreen> createState() => _NewReportScreenState();
 }
@@ -22,11 +24,20 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
   Category? _category;
   Location? _location;
   String? _photo, _error;
-  bool _busy = false, _photoBusy = false;
+  bool _busy = false, _photoBusy = false, _removePhoto = false;
 
   @override
   void initState() {
     super.initState();
+    final report = widget.editingReport;
+    if (report != null) {
+      _title.text = report.title;
+      _description.text = report.description;
+      _exactDetail.text = report.exactLocationDetail ?? '';
+      _category = report.category;
+      _location = report.location;
+      _photo = report.photoBase64;
+    }
     _recoverPhoto();
   }
 
@@ -49,7 +60,12 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
     setState(() => _photoBusy = true);
     try {
       final image = await ref.read(photoServiceProvider).choose(source);
-      if (mounted && image != null) setState(() => _photo = image);
+      if (mounted && image != null) {
+        setState(() {
+          _photo = image;
+          _removePhoto = false;
+        });
+      }
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
@@ -64,6 +80,7 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
         .read(appControllerProvider)
         .wallet
         .pointsPerApprovedReport;
+    final editing = widget.editingReport != null;
     final muted = mutedTextColor(context);
     final confirm = await showModalBottomSheet<bool>(
       context: context,
@@ -125,7 +142,9 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  'Aguarda validação: após aprovado pela moderação, este relato soma +$expectedPoints pts no seu saldo e no ranking.',
+                  editing
+                      ? 'O relato continua aguardando a verificação da moderação.'
+                      : 'Aguarda validação: após aprovado pela moderação, este relato soma +$expectedPoints pts no seu saldo e no ranking.',
                   style: const TextStyle(
                     color: Color(0xFF3E2472),
                     fontSize: 13,
@@ -150,7 +169,9 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
               FilledButton(
                 onPressed: () => context.pop(true),
                 child: Text(
-                  supabaseConfigured
+                  editing
+                      ? 'Salvar alterações'
+                      : supabaseConfigured
                       ? 'Enviar relato'
                       : 'Confirmar registro local',
                 ),
@@ -170,20 +191,28 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
       _error = null;
     });
     try {
-      final report = await ref
-          .read(appControllerProvider)
-          .create(
-            NewReport(
-              title: _title.text,
-              description: _description.text,
-              category: _category!,
-              locationId: _location!.id,
-              location: _location,
-              exactLocationDetail: _exactDetail.text,
-              photoBase64: _photo,
-            ),
-          );
-      if (mounted) context.go('/reports/${report.id}/success');
+      final input = NewReport(
+        title: _title.text,
+        description: _description.text,
+        category: _category!,
+        locationId: _location!.id,
+        location: _location,
+        exactLocationDetail: _exactDetail.text,
+        photoBase64: _photo,
+      );
+      if (editing) {
+        await ref
+            .read(appControllerProvider)
+            .updateOwnPendingReport(
+              widget.editingReport!.id,
+              input,
+              removePhoto: _removePhoto,
+            );
+        if (mounted) context.pop();
+      } else {
+        final report = await ref.read(appControllerProvider).create(input);
+        if (mounted) context.go('/reports/${report.id}/success');
+      }
     } catch (e) {
       if (mounted) setState(() => _error = errorMessage(e));
     } finally {
@@ -197,10 +226,13 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
         .watch(appControllerProvider)
         .wallet
         .pointsPerApprovedReport;
+    final editing = widget.editingReport != null;
     final muted = mutedTextColor(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Registrar barreira')),
+      appBar: AppBar(
+        title: Text(editing ? 'Editar relato' : 'Registrar barreira'),
+      ),
       body: PageBody(
         children: [
           Semantics(
@@ -217,35 +249,39 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
           ),
           const SizedBox(height: 12),
           Text(
-            'Conte o que você percebeu. Ao enviar, seu relato aguarda validação e pode render +$expectedPoints pts após aprovação.',
+            editing
+                ? 'Você pode alterar todas as informações enquanto a moderação ainda não verificou o relato.'
+                : 'Conte o que você percebeu. Ao enviar, seu relato aguarda validação e pode render +$expectedPoints pts após aprovação.',
             style: TextStyle(color: muted, height: 1.7),
           ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEEE8FF),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Row(
-              children: [
-                const ExcludeSemantics(
-                  child: Icon(Icons.stars_outlined, color: Brand.purple),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Pontuação prevista por relato aprovado: +$expectedPoints pontos.',
-                    style: const TextStyle(
-                      color: Color(0xFF3E2472),
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
+          if (!editing) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEEE8FF),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                children: [
+                  const ExcludeSemantics(
+                    child: Icon(Icons.stars_outlined, color: Brand.purple),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Pontuação prevista por relato aprovado: +$expectedPoints pontos.',
+                      style: const TextStyle(
+                        color: Color(0xFF3E2472),
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 22),
           if (_error != null) ErrorNotice(_error!),
           Form(
@@ -345,7 +381,8 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
                   enabled: !_busy,
                   decoration: const InputDecoration(
                     labelText: 'Ponto de referência privado (opcional)',
-                    hintText: 'Ex.: em frente ao número 120. Visível só à moderação.',
+                    hintText:
+                        'Ex.: em frente ao número 120. Visível só à moderação.',
                   ),
                   textCapitalization: TextCapitalization.sentences,
                   textInputAction: TextInputAction.next,
@@ -387,8 +424,17 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
                     _photo!,
                     onRemove: _busy || _photoBusy
                         ? null
-                        : () => setState(() => _photo = null),
+                        : () => setState(() {
+                            _photo = null;
+                            _removePhoto =
+                                widget.editingReport?.photoBase64 != null ||
+                                widget.editingReport?.photoPath != null;
+                          }),
                   ),
+                if (_photo == null &&
+                    !_removePhoto &&
+                    widget.editingReport?.photoPath != null)
+                  RemoteEvidencePhoto(widget.editingReport!.photoPath!),
                 Wrap(
                   spacing: 10,
                   runSpacing: 10,
@@ -429,6 +475,8 @@ class _NewReportScreenState extends ConsumerState<NewReportScreen> {
                         ? supabaseConfigured
                               ? 'Enviando relato…'
                               : 'Salvando no dispositivo…'
+                        : editing
+                        ? 'Revisar alterações'
                         : 'Revisar relato',
                   ),
                 ),

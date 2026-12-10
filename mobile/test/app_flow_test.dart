@@ -38,7 +38,13 @@ Future<void> tap(WidgetTester tester, Finder finder) async {
     await tester.scrollUntilVisible(
       finder,
       300,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          )
+          .last,
       maxScrolls: 25,
     );
   }
@@ -67,6 +73,490 @@ Future<void> waitForOperation(
 }
 
 void main() {
+  testWidgets('admin vê pontuações atualizadas e confirmação ao salvar', (
+    tester,
+  ) async {
+    final app = await openApp(tester, MemoryStore());
+    await tester.runAsync(() => app.login(demoAdminEmail, demoPassword));
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(PontoCegoApp));
+    ProviderScope.containerOf(context).read(routerProvider).go('/admin');
+    await tester.pumpAndSettle();
+
+    await tap(tester, find.text('Pontuação da comunidade'));
+    await tester.enterText(find.byType(TextField).first, '111');
+
+    await waitForOperation(
+      tester,
+      find.widgetWithText(FilledButton, 'Salvar pontuação').first,
+      () => app.wallet.pointsPerApprovedReport == 111,
+    );
+    expect(find.text('111 pts por relato aprovado'), findsOneWidget);
+    expect(
+      find.text('Pontuação por relato atualizada para 111 pts.'),
+      findsOneWidget,
+    );
+
+    await tap(tester, find.text('Pontuação das empresas'));
+    await tester.enterText(find.byType(TextField).last, '123');
+    await waitForOperation(
+      tester,
+      find.widgetWithText(FilledButton, 'Salvar pontuação').last,
+      () => app.wallet.pointsPerResolvedReport == 123,
+    );
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('123 pts por conclusão validada'), findsOneWidget);
+    expect(
+      find.text('Pontuação por conclusão validada atualizada para 123 pts.'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('alterar apelido do ranking mantém navegação utilizável', (
+    tester,
+  ) async {
+    final app = await openApp(tester, MemoryStore(), authenticated: true);
+    final context = tester.element(find.byType(PontoCegoApp));
+    ProviderScope.containerOf(context).read(routerProvider).go('/profile');
+    await tester.pumpAndSettle();
+
+    await tap(tester, find.text('Apelido público no ranking'));
+    await tester.enterText(
+      find.byType(TextField).last,
+      'Ana Mendes atualizada',
+    );
+    await waitForOperation(
+      tester,
+      find.widgetWithText(FilledButton, 'Salvar'),
+      () => app.user?.publicAlias == 'Ana Mendes atualizada',
+    );
+
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.text('Perfil'), findsOneWidget);
+    expect(app.user?.publicAlias, 'Ana Mendes atualizada');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('cadastro de empresa pendente não mistura ações da comunidade', (
+    tester,
+  ) async {
+    final app = await openApp(tester, MemoryStore());
+    await tester.runAsync(
+      () => app.registerPartner(
+        name: 'Empresa de teste',
+        email: 'empresa.teste@example.test',
+        password: 'Senha12345',
+        companyName: 'Empresa de teste',
+        documentId: '12.345.678/0001-90',
+        city: 'São Paulo',
+        commercialContact: 'contato@example.test',
+        accessibilitySummary: 'Atendimento acessível.',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(app.user?.role, UserRole.user);
+    expect(app.isPartnerApplicationPending, isTrue);
+    expect(find.textContaining('Sua solicitação'), findsOneWidget);
+    expect(find.text('Registrar barreira'), findsNothing);
+    expect(find.text('Solicitação de empresa em análise'), findsOneWidget);
+    expect(find.text('Benefícios'), findsNothing);
+    expect(find.text('Meus relatos'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    final context = tester.element(find.byType(PontoCegoApp));
+    ProviderScope.containerOf(context).read(routerProvider).go('/profile');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Empresa em análise'), findsOneWidget);
+    expect(find.text('Apelido público no ranking'), findsNothing);
+    expect(find.text('Ranking e extrato de pontos'), findsNothing);
+    expect(find.text('Comunidade'), findsNothing);
+
+    await tap(tester, find.text('Acompanhar solicitação da empresa'));
+    expect(find.text('Cadastro em análise'), findsOneWidget);
+    expect(
+      find.text('As funções da empresa ficam indisponíveis.'),
+      findsNothing,
+    );
+    expect(
+      find.textContaining('as funções da empresa ficam indisponíveis'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('erro ao criar conta de empresa permite corrigir e reenviar', (
+    tester,
+  ) async {
+    final app = await openApp(tester, MemoryStore());
+    final context = tester.element(find.byType(PontoCegoApp));
+    ProviderScope.containerOf(
+      context,
+    ).read(routerProvider).go('/register/partner');
+    await tester.pumpAndSettle();
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Empresa de teste');
+    await tester.enterText(fields.at(1), 'Empresa de teste');
+    await tester.enterText(fields.at(2), '12.345.678/0001-90');
+    await tester.enterText(fields.at(3), 'São Paulo');
+    await tester.enterText(fields.at(4), 'contato@example.test');
+    await tester.enterText(fields.at(5), 'Atendimento acessível.');
+    await tester.enterText(fields.at(6), demoEmail);
+    await tester.enterText(fields.at(7), 'Senha');
+    await tap(tester, find.byType(FilledButton).first);
+
+    expect(
+      find.text('Use 8 caracteres ou mais, com letras e números.'),
+      findsOneWidget,
+    );
+    expect(app.user, isNull);
+    await tester.enterText(fields.at(7), 'Senha12345');
+    await waitForOperation(
+      tester,
+      find.byType(FilledButton).first,
+      () =>
+          find.textContaining('já tem um cadastro local').evaluate().isNotEmpty,
+    );
+    expect(find.textContaining('já tem um cadastro local'), findsOneWidget);
+    expect(app.user, isNull);
+    await tester.enterText(fields.at(7), 'Senha54321');
+    expect(
+      tester.widget<TextFormField>(fields.at(7)).controller!.text,
+      'Senha54321',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('informa que VLibras ainda não está integrado ao app nativo', (
+    tester,
+  ) async {
+    await openApp(tester, MemoryStore(), authenticated: true);
+    final context = tester.element(find.byType(PontoCegoApp));
+    ProviderScope.containerOf(context).read(routerProvider).go('/profile');
+    await tester.pumpAndSettle();
+
+    final notice = find.textContaining(
+      'No aplicativo Android/iOS, essa integração ainda não está disponível.',
+    );
+    await tester.scrollUntilVisible(
+      notice,
+      300,
+      scrollable: find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          )
+          .last,
+    );
+    expect(notice, findsOneWidget);
+  });
+
+  testWidgets('atualiza relato da empresa sem recriar a raiz da navegaÃ§Ã£o', (
+    tester,
+  ) async {
+    final app = await openApp(tester, MemoryStore());
+    await tester.runAsync(() => app.login(demoPartnerEmail, demoPassword));
+    await tester.pumpAndSettle();
+    expect(app.user?.role, UserRole.partner);
+
+    expect(find.text('Parceria'), findsOneWidget);
+    expect(find.text('Benefícios'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.byType(NavigationDestination),
+      ),
+      findsNWidgets(5),
+    );
+    await tap(
+      tester,
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Parceria'),
+      ),
+    );
+    expect(find.textContaining('Barreiras atribu'), findsOneWidget);
+    expect(find.text('Desnível no acesso à Avenida Paulista'), findsOneWidget);
+
+    await tap(tester, find.byType(FilledButton).first);
+    await tester.enterText(
+      find.byType(TextField).last,
+      'Company completed the adjustment.',
+    );
+    await tap(tester, find.widgetWithText(FilledButton, 'Salvar'));
+
+    for (
+      var i = 0;
+      i < 100 && app.report('example-entry')?.status != ReportStatus.resolved;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 2)),
+      );
+    }
+    await tester.pumpAndSettle();
+
+    expect(app.report('example-entry')?.status, ReportStatus.resolved);
+    expect(find.textContaining('Resolvida'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('empresa e admin não recebem ações de criação da comunidade', (
+    tester,
+  ) async {
+    final app = await openApp(tester, MemoryStore());
+    final context = tester.element(find.byType(PontoCegoApp));
+    final router = ProviderScope.containerOf(context).read(routerProvider);
+
+    await tester.runAsync(() => app.login(demoPartnerEmail, demoPassword));
+    await tester.pumpAndSettle();
+    expect(find.text('Registrar barreira'), findsNothing);
+    expect(find.text('Meus relatos'), findsNothing);
+
+    router.go('/mine');
+    await tester.pumpAndSettle();
+    expect(find.text('Ocorrências'), findsWidgets);
+    expect(
+      find.text('Ocorrências comunitárias com privacidade preservada.'),
+      findsOneWidget,
+    );
+    expect(
+      app.reports.any(
+        (report) => report.title == 'Sinalização de orientação ausente',
+      ),
+      isTrue,
+    );
+
+    await tester.runAsync(() => app.login(demoAdminEmail, demoPassword));
+    await tester.pumpAndSettle();
+    router.go('/home');
+    await tester.pumpAndSettle();
+    expect(find.text('Registrar barreira'), findsNothing);
+    expect(find.text('Meus relatos'), findsNothing);
+    expect(find.text('Ranking'), findsOneWidget);
+    expect(find.text('Moderação'), findsOneWidget);
+    expect(find.text('Benefícios'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.byType(NavigationDestination),
+      ),
+      findsNWidgets(5),
+    );
+
+    await tap(
+      tester,
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Ranking'),
+      ),
+    );
+    expect(find.text('Sua posição privada'), findsNothing);
+    expect(find.text('Coordenação (você)'), findsNothing);
+    expect(find.text('Ranking da organização'), findsOneWidget);
+    await tap(
+      tester,
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('Moderação'),
+      ),
+    );
+    expect(find.text('Moderação e gestão'), findsOneWidget);
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('admin valida conclusão e a remove da fila', (tester) async {
+    final app = await openApp(tester, MemoryStore());
+    await tester.runAsync(() async {
+      await app.login(demoPartnerEmail, demoPassword);
+      await app.updateAssignedReport(
+        'example-entry',
+        ReportStatus.resolved,
+        'A equipe removeu a barreira.',
+      );
+      await app.login(demoAdminEmail, demoPassword);
+    });
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byType(PontoCegoApp));
+    ProviderScope.containerOf(context).read(routerProvider).go('/admin');
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Conclusões para validar'),
+      240,
+      scrollable: find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          )
+          .last,
+    );
+    expect(find.text('Conclusões para validar'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Validar'), findsOneWidget);
+
+    await waitForOperation(
+      tester,
+      find.widgetWithText(FilledButton, 'Validar'),
+      () => app.report('example-entry')?.resolutionValidated == true,
+    );
+    expect(find.widgetWithText(FilledButton, 'Validar'), findsNothing);
+    await tap(tester, find.text('Recompensas por categoria'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('comunidade edita todos os dados do relato pendente', (
+    tester,
+  ) async {
+    final app = await openApp(tester, MemoryStore(), authenticated: true);
+    final report = (await tester.runAsync(
+      () => app.create(
+        NewReport(
+          title: 'Rampa bloqueada na Praça da Sé',
+          description:
+              'Uma estrutura impede a passagem segura de pessoas com mobilidade reduzida.',
+          category: Category.mobility,
+          locationId: demoLocations[0].id,
+          location: demoLocations[0],
+          exactLocationDetail: 'Ao lado da entrada norte',
+        ),
+      ),
+    ))!;
+    final context = tester.element(find.byType(PontoCegoApp));
+    ProviderScope.containerOf(
+      context,
+    ).read(routerProvider).go('/reports/${report.id}');
+    await tester.pumpAndSettle();
+
+    await tap(tester, find.text('Editar enquanto pendente'));
+    expect(find.text('Editar relato'), findsOneWidget);
+    await tester.enterText(
+      find.byType(TextFormField).at(0),
+      'Acesso bloqueado na Avenida Paulista',
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(1),
+      'Em frente ao número 120',
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(2),
+      'Uma estrutura bloqueia a passagem de cadeirantes na calçada.',
+    );
+    await tap(tester, find.byType(DropdownButtonFormField<Category>));
+    await tap(tester, find.text('Acesso').last);
+    await tap(tester, find.textContaining('Praça da Sé'));
+    await tap(tester, find.text('Avenida Paulista · MASP (OpenStreetMap)'));
+    await tap(tester, find.text('Revisar alterações'));
+
+    await waitForOperation(
+      tester,
+      find.widgetWithText(FilledButton, 'Salvar alterações'),
+      () =>
+          app.report(report.id)?.title ==
+          'Acesso bloqueado na Avenida Paulista',
+    );
+
+    final updated = app.report(report.id)!;
+    expect(updated.category, Category.access);
+    expect(updated.locationId, demoLocations[1].id);
+    expect(updated.exactLocationDetail, 'Em frente ao número 120');
+    expect(
+      updated.description,
+      'Uma estrutura bloqueia a passagem de cadeirantes na calçada.',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('encaminhar remove o relato da fila administrativa', (
+    tester,
+  ) async {
+    final app = await openApp(tester, MemoryStore(), authenticated: true);
+    final report = (await tester.runAsync(
+      () => app.create(
+        NewReport(
+          title: 'Obstrução na travessia da Sé',
+          description:
+              'Materiais de obra bloqueiam a faixa de circulação acessível.',
+          category: Category.mobility,
+          locationId: demoLocations[0].id,
+          location: demoLocations[0],
+        ),
+      ),
+    ))!;
+    await tester.runAsync(() async {
+      await app.login(demoAdminEmail, demoPassword);
+      await app.moderate(
+        reportId: report.id,
+        moderationStatus: ModerationStatus.approved,
+      );
+    });
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byType(PontoCegoApp));
+    ProviderScope.containerOf(context).read(routerProvider).go('/admin');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Encaminhar para empresa'));
+
+    final reportCard = find
+        .ancestor(of: find.text(report.title), matching: find.byType(Card))
+        .first;
+    final companyField = find.descendant(
+      of: reportCard,
+      matching: find.byType(DropdownButtonFormField<String>),
+    );
+    await tap(tester, companyField);
+    await tap(tester, find.text('Café Inclusivo Paulista (Demo)').last);
+    final forwardButton = find.descendant(
+      of: reportCard,
+      matching: find.widgetWithText(FilledButton, 'Encaminhar'),
+    );
+    await waitForOperation(
+      tester,
+      forwardButton,
+      () => app.report(report.id)?.assignedPartnerId != null,
+    );
+
+    expect(find.text(report.title), findsNothing);
+    expect(find.textContaining('aguardando destino'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('rejeitar empresa não trava a moderação nem dropdowns', (
+    tester,
+  ) async {
+    final app = await openApp(tester, MemoryStore());
+    await tester.runAsync(() async {
+      await app.login(demoAdminEmail, demoPassword);
+      await app.reviewPartner(
+        partnerId: 'partner-cafe-paulista',
+        decision: PartnerApprovalStatus.rejected,
+      );
+    });
+    await tester.pumpAndSettle();
+
+    final context = tester.element(find.byType(PontoCegoApp));
+    ProviderScope.containerOf(context).read(routerProvider).go('/admin');
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Encaminhar para empresa'));
+
+    expect(
+      find.text(
+        'Não há empresas aprovadas disponíveis para encaminhar relatos.',
+      ),
+      findsWidgets,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'Entrar → registrar → local OSM → confirmar → meus relatos → detalhe → reiniciar → logout',
     (tester) async {
@@ -121,7 +611,13 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('Acesso obstruído na Praça da Sé'),
         200,
-        scrollable: find.byType(Scrollable).last,
+        scrollable: find
+            .byWidgetPredicate(
+              (widget) =>
+                  widget is Scrollable &&
+                  widget.axisDirection == AxisDirection.down,
+            )
+            .last,
       );
       expect(find.text('Acesso obstruído na Praça da Sé'), findsOneWidget);
       await tap(tester, find.text('Acesso obstruído na Praça da Sé'));
@@ -140,7 +636,13 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('Acesso obstruído na Praça da Sé'),
         200,
-        scrollable: find.byType(Scrollable).last,
+        scrollable: find
+            .byWidgetPredicate(
+              (widget) =>
+                  widget is Scrollable &&
+                  widget.axisDirection == AxisDirection.down,
+            )
+            .last,
       );
       expect(find.text('Acesso obstruído na Praça da Sé'), findsOneWidget);
       await tap(tester, find.text('Perfil'));

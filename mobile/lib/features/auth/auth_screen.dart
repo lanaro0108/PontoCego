@@ -8,8 +8,13 @@ import '../../core/network/supabase_config.dart';
 import '../../core/widgets/shared.dart';
 
 class AuthScreen extends ConsumerStatefulWidget {
-  const AuthScreen({super.key, this.register = false});
+  const AuthScreen({
+    super.key,
+    this.register = false,
+    this.partnerRegister = false,
+  });
   final bool register;
+  final bool partnerRegister;
   @override
   ConsumerState<AuthScreen> createState() => _AuthScreenState();
 }
@@ -18,7 +23,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController(),
       _email = TextEditingController(),
-      _password = TextEditingController();
+      _password = TextEditingController(),
+      _company = TextEditingController(),
+      _document = TextEditingController(),
+      _city = TextEditingController(),
+      _contact = TextEditingController(),
+      _accessibility = TextEditingController();
+  final _passwordFocus = FocusNode();
   bool _obscure = true, _busy = false;
   String? _error;
 
@@ -27,11 +38,23 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     _name.dispose();
     _email.dispose();
     _password.dispose();
+    _company.dispose();
+    _document.dispose();
+    _city.dispose();
+    _contact.dispose();
+    _accessibility.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
-    if (_busy || !_form.currentState!.validate()) return;
+    if (_busy) return;
+    if (!_form.currentState!.validate()) {
+      if (validatePassword(_password.text) != null) {
+        _passwordFocus.requestFocus();
+      }
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() {
       _busy = true;
@@ -40,12 +63,40 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     try {
       final app = ref.read(appControllerProvider);
       if (widget.register) {
-        await app.register(_name.text, _email.text, _password.text);
+        if (widget.partnerRegister) {
+          await app.registerPartner(
+            name: _name.text,
+            email: _email.text,
+            password: _password.text,
+            companyName: _company.text,
+            documentId: _document.text,
+            city: _city.text,
+            commercialContact: _contact.text,
+            accessibilitySummary: _accessibility.text,
+          );
+          if (mounted && app.user == null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Solicitação enviada. Confirme o e-mail para entrar.',
+                ),
+              ),
+            );
+            context.go('/login');
+          }
+        } else {
+          await app.register(_name.text, _email.text, _password.text);
+        }
       } else {
         await app.login(_email.text, _password.text);
       }
     } catch (e) {
-      if (mounted) setState(() => _error = errorMessage(e));
+      if (mounted) {
+        setState(() => _error = errorMessage(e));
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _passwordFocus.requestFocus();
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -96,7 +147,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         const SizedBox(height: 16),
                         Text(
                           widget.register
-                              ? supabaseConfigured
+                              ? widget.partnerRegister
+                                    ? 'Envie a solicitação da empresa. O acesso às funções empresariais será liberado após a aprovação.'
+                                    : supabaseConfigured
                                     ? 'Crie uma conta para registrar barreiras, somar pontos e trocar por serviços.'
                                     : 'Crie uma conta demonstrativa neste dispositivo.'
                               : 'Entre para registrar barreiras, acompanhar seu ranking e resgatar benefícios.',
@@ -120,6 +173,27 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                           ),
                           const SizedBox(height: 16),
                         ],
+                        if (widget.partnerRegister) ...[
+                          for (final item in <(TextEditingController, String)>[
+                            (_company, 'Nome da empresa'),
+                            (_document, 'CNPJ ou documento'),
+                            (_city, 'Cidade'),
+                            (_contact, 'Contato comercial'),
+                            (
+                              _accessibility,
+                              'Recursos de acessibilidade oferecidos',
+                            ),
+                          ]) ...[
+                            TextFormField(
+                              controller: item.$1,
+                              decoration: InputDecoration(labelText: item.$2),
+                              validator: (v) =>
+                                  requiredText(v, min: 2, max: 200),
+                              textInputAction: TextInputAction.next,
+                            ),
+                            const SizedBox(height: 16),
+                          ],
+                        ],
                         TextFormField(
                           controller: _email,
                           decoration: const InputDecoration(
@@ -135,6 +209,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                         const SizedBox(height: 16),
                         TextFormField(
                           controller: _password,
+                          focusNode: _passwordFocus,
                           decoration: InputDecoration(
                             labelText: 'Senha',
                             helperText: widget.register
@@ -175,7 +250,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                                 ? 'Aguarde…'
                                 : widget.register
                                 ? supabaseConfigured
-                                      ? 'Criar conta'
+                                      ? (widget.partnerRegister
+                                            ? 'Enviar solicita��o de empresa'
+                                            : 'Criar conta')
                                       : 'Criar conta local'
                                 : 'Entrar',
                           ),
@@ -193,6 +270,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                                 : 'Criar uma conta',
                           ),
                         ),
+                        if (!widget.register)
+                          TextButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () => context.go('/register/partner'),
+                            icon: const Icon(Icons.storefront_outlined),
+                            label: const Text('Criar conta de empresa'),
+                          ),
                         if (!widget.register && !supabaseConfigured) ...[
                           const SizedBox(height: 16),
                           OutlinedButton.icon(

@@ -18,6 +18,7 @@ on conflict (id) do update set name = excluded.name;
 create table if not exists public.ponto_cego_app_settings (
   id integer primary key default 1 check (id = 1),
   points_per_approved_report integer not null default 50 check (points_per_approved_report > 0),
+  points_per_resolved_report integer not null default 50 check (points_per_resolved_report > 0),
   redemption_validity_days integer not null default 30 check (redemption_validity_days > 0),
   updated_at timestamptz not null default now()
 );
@@ -102,6 +103,27 @@ begin
     'osm-community'
   )
   on conflict (id) do nothing;
+  if new.raw_user_meta_data ->> 'account_type' = 'partner_request'
+     and char_length(trim(coalesce(new.raw_user_meta_data ->> 'company_name',''))) between 2 and 120
+     and char_length(trim(coalesce(new.raw_user_meta_data ->> 'document_id',''))) between 5 and 30
+     and char_length(trim(coalesce(new.raw_user_meta_data ->> 'city',''))) between 2 and 80
+     and char_length(trim(coalesce(new.raw_user_meta_data ->> 'commercial_contact',''))) between 4 and 120
+     and not exists (select 1 from public.ponto_cego_partners p where p.owner_user_id = new.id) then
+    insert into public.ponto_cego_partners (
+      organization_id, owner_user_id, company_name, document_id, city,
+      neighborhood, public_region_label, commercial_contact, responsible_name,
+      accessibility_summary, approval_status
+    ) values (
+      'osm-community', new.id,
+      trim(new.raw_user_meta_data ->> 'company_name'),
+      trim(new.raw_user_meta_data ->> 'document_id'),
+      trim(new.raw_user_meta_data ->> 'city'), '',
+      trim(new.raw_user_meta_data ->> 'city'),
+      trim(new.raw_user_meta_data ->> 'commercial_contact'), v_name,
+      trim(coalesce(new.raw_user_meta_data ->> 'accessibility_summary','')),
+      'pending'
+    );
+  end if;
   return new;
 end;
 $$;
@@ -291,6 +313,7 @@ create table if not exists public.ponto_cego_reports (
   description text not null check (char_length(description) between 15 and 2000),
   category text not null check (category in ('mobility', 'signage', 'access', 'communication', 'other')),
   status text not null default 'open' check (status in ('open', 'review', 'progress', 'resolved')),
+  priority text not null default 'normal' check (priority in ('low', 'normal', 'high', 'urgent')),
   moderation_status text not null default 'pending' check (moderation_status in ('pending', 'approved', 'rejected', 'duplicate')),
   expected_points integer not null default 50 check (expected_points > 0),
   moderated_by uuid references public.ponto_cego_profiles (id),
@@ -304,13 +327,14 @@ create table if not exists public.ponto_cego_reports (
   updates jsonb not null default '[]'::jsonb,
   constraint reports_photo_path_matches_report check (
     photo_path is null or
-    (split_part(photo_path, '/', 1) = organization_id and
+    (split_part(photo_path, '/', 1) = organization_id::text and
      split_part(photo_path, '/', 2) = id::text)
   )
 );
 
 alter table public.ponto_cego_reports
   add column if not exists moderation_status text not null default 'pending',
+  add column if not exists priority text not null default 'normal',
   add column if not exists expected_points integer not null default 50,
   add column if not exists moderated_by uuid references public.ponto_cego_profiles (id),
   add column if not exists moderated_at timestamptz,
@@ -318,6 +342,9 @@ alter table public.ponto_cego_reports
   add column if not exists duplicate_of_report_id uuid references public.ponto_cego_reports (id),
   add column if not exists public_area_label text not null default 'Área urbana pública',
   add column if not exists exact_location_detail text;
+alter table public.ponto_cego_reports drop constraint if exists ponto_cego_reports_priority_check;
+alter table public.ponto_cego_reports add constraint ponto_cego_reports_priority_check check (priority in ('low','normal','high','urgent'));
+
 
 create index if not exists ponto_cego_reports_org_created_idx
   on public.ponto_cego_reports (organization_id, created_at desc);
@@ -362,6 +389,14 @@ create table if not exists public.ponto_cego_partners (
 create unique index if not exists ponto_cego_partners_owner_unique_idx
   on public.ponto_cego_partners (owner_user_id);
 
+-- Resolution work is assigned by administrators and remains within one organization.
+alter table public.ponto_cego_reports
+  add column if not exists assigned_partner_id uuid references public.ponto_cego_partners (id);
+alter table public.ponto_cego_reports
+  add column if not exists resolution_validated boolean not null default false;
+alter table public.ponto_cego_app_settings
+  add column if not exists points_per_resolved_report integer not null default 50;
+
 create table if not exists public.ponto_cego_partner_offers (
   id uuid primary key default gen_random_uuid(),
   partner_id uuid not null references public.ponto_cego_partners (id) on delete cascade,
@@ -373,12 +408,20 @@ create table if not exists public.ponto_cego_partner_offers (
   valid_until timestamptz not null,
   usage_terms text not null check (char_length(usage_terms) between 5 and 1000),
   accessibility_info text not null check (char_length(accessibility_info) between 5 and 500),
+  audience text not null default 'community' check (audience in ('community', 'partner')),
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
 
 create index if not exists ponto_cego_offers_partner_idx
   on public.ponto_cego_partner_offers (partner_id, is_active);
+
+alter table public.ponto_cego_partner_offers
+  add column if not exists audience text not null default 'community';
+alter table public.ponto_cego_partner_offers
+  drop constraint if exists ponto_cego_partner_offers_audience_check;
+alter table public.ponto_cego_partner_offers
+  add constraint ponto_cego_partner_offers_audience_check check (audience in ('community', 'partner'));
 
 create table if not exists public.ponto_cego_redemptions (
   id uuid primary key default gen_random_uuid(),
@@ -407,7 +450,7 @@ create index if not exists ponto_cego_redemptions_partner_idx
 create table if not exists public.ponto_cego_point_transactions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.ponto_cego_profiles (id) on delete cascade,
-  type text not null check (type in ('credit_report', 'debit_redemption', 'refund_redemption')),
+  type text not null check (type in ('credit_report', 'credit_resolution', 'debit_redemption', 'refund_redemption')),
   amount integer not null check (amount <> 0),
   report_id uuid references public.ponto_cego_reports (id) on delete set null,
   redemption_id uuid references public.ponto_cego_redemptions (id) on delete set null,
@@ -415,9 +458,19 @@ create table if not exists public.ponto_cego_point_transactions (
   created_at timestamptz not null default now()
 );
 
+alter table public.ponto_cego_point_transactions
+  drop constraint if exists ponto_cego_point_transactions_type_check;
+alter table public.ponto_cego_point_transactions
+  add constraint ponto_cego_point_transactions_type_check
+  check (type in ('credit_report', 'credit_resolution', 'debit_redemption', 'refund_redemption'));
+
 create unique index if not exists ponto_cego_tx_unique_report_credit
   on public.ponto_cego_point_transactions (report_id)
   where type = 'credit_report' and report_id is not null;
+
+create unique index if not exists ponto_cego_tx_unique_resolution_credit
+  on public.ponto_cego_point_transactions (report_id)
+  where type = 'credit_resolution' and report_id is not null;
 
 create unique index if not exists ponto_cego_tx_unique_redemption_type
   on public.ponto_cego_point_transactions (redemption_id, type)
@@ -441,9 +494,10 @@ alter table public.ponto_cego_point_transactions enable row level security;
 revoke all on all tables in schema public from anon, authenticated;
 
 grant select on public.ponto_cego_organizations, public.ponto_cego_app_settings, public.ponto_cego_profiles,
-  public.ponto_cego_locations, public.ponto_cego_reports, public.ponto_cego_accessibility_preferences,
+  public.ponto_cego_locations, public.ponto_cego_accessibility_preferences,
   public.ponto_cego_partners, public.ponto_cego_partner_offers, public.ponto_cego_redemptions,
   public.ponto_cego_point_transactions to authenticated;
+grant select (id, photo_path) on public.ponto_cego_reports to authenticated;
 
 grant update (name, public_alias, ranking_visible) on public.ponto_cego_profiles to authenticated;
 grant insert, delete on public.ponto_cego_reports to authenticated;
@@ -451,6 +505,7 @@ grant update (photo_path) on public.ponto_cego_reports to authenticated;
 grant insert, update on public.ponto_cego_accessibility_preferences to authenticated;
 grant insert, update (company_name, document_id, city, neighborhood, public_region_label, osm_place_id, commercial_contact, responsible_name, accessibility_summary)
   on public.ponto_cego_partners to authenticated;
+-- Rewards are managed by admins through guarded RPCs, never by partner accounts.
 grant insert, update, delete on public.ponto_cego_partner_offers to authenticated;
 grant select, insert, delete on storage.objects to authenticated;
 
@@ -468,7 +523,7 @@ create policy "authenticated read app settings"
 drop policy if exists "users read their profile" on public.ponto_cego_profiles;
 create policy "users read their profile"
   on public.ponto_cego_profiles for select to authenticated
-  using (id = (select auth.uid()) or public.ponto_cego_is_admin());
+  using (id = (select auth.uid()) or (public.ponto_cego_is_admin() and organization_id = public.ponto_cego_current_org()));
 
 drop policy if exists "users update own safe profile fields" on public.ponto_cego_profiles;
 create policy "users update own safe profile fields"
@@ -489,7 +544,18 @@ create policy "authors and admins read full reports"
   on public.ponto_cego_reports for select to authenticated
   using (
     organization_id = public.ponto_cego_current_org()
-    and (author_id = (select auth.uid()) or public.ponto_cego_is_admin())
+    and (
+      author_id = (select auth.uid()) or public.ponto_cego_is_admin() or
+      (moderation_status = 'approved' and exists (
+        select 1 from public.ponto_cego_profiles p
+        where p.id = (select auth.uid()) and p.role = 'partner'
+      )) or
+      exists (
+        select 1 from public.ponto_cego_partners p
+        where p.id = assigned_partner_id and p.owner_user_id = (select auth.uid())
+          and p.approval_status = 'approved' and p.organization_id = organization_id
+      )
+    )
   );
 
 drop policy if exists "users create their own reports" on public.ponto_cego_reports;
@@ -500,6 +566,8 @@ create policy "users create their own reports"
     moderation_status = 'pending' and
     status = 'open' and
     organization_id = public.ponto_cego_current_org() and
+    expected_points = (select points_per_approved_report from public.ponto_cego_app_settings where id = 1) and
+    exists (select 1 from public.ponto_cego_profiles p where p.id = (select auth.uid()) and p.role = 'user') and
     exists (
       select 1 from public.ponto_cego_locations l
       where l.id = ponto_cego_reports.location_id
@@ -512,13 +580,16 @@ create policy "authors add their report photo path"
   on public.ponto_cego_reports for update to authenticated
   using (
     author_id = (select auth.uid()) and
+    moderation_status = 'pending' and
     organization_id = public.ponto_cego_current_org()
   )
   with check (
     author_id = (select auth.uid()) and
+    moderation_status = 'pending' and
     organization_id = public.ponto_cego_current_org() and
+    exists (select 1 from public.ponto_cego_profiles p where p.id = (select auth.uid()) and p.role = 'user') and
     (photo_path is null or
-      (split_part(photo_path, '/', 1) = organization_id and
+      (split_part(photo_path, '/', 1) = organization_id::text and
        split_part(photo_path, '/', 2) = id::text))
   );
 
@@ -529,6 +600,7 @@ create policy "authors can remove their pending reports"
   using (
     author_id = (select auth.uid()) and
     moderation_status = 'pending' and
+    exists (select 1 from public.ponto_cego_profiles p where p.id = (select auth.uid()) and p.role = 'user') and
     organization_id = public.ponto_cego_current_org()
   );
 
@@ -544,7 +616,7 @@ drop policy if exists "owners and admins read partners" on public.ponto_cego_par
 create policy "owners and admins read partners"
   on public.ponto_cego_partners for select to authenticated
   using (
-    owner_user_id = (select auth.uid()) or public.ponto_cego_is_admin()
+    owner_user_id = (select auth.uid()) or (public.ponto_cego_is_admin() and organization_id = public.ponto_cego_current_org())
   );
 
 drop policy if exists "users submit own partner request" on public.ponto_cego_partners;
@@ -568,10 +640,8 @@ create policy "read approved active offers or own offers"
   on public.ponto_cego_partner_offers for select to authenticated
   using (
     public.ponto_cego_is_admin() or
-    exists (
-      select 1 from public.ponto_cego_partners p
-      where p.id = partner_id and p.owner_user_id = (select auth.uid())
-    ) or
+    (audience = case (select role from public.ponto_cego_profiles where id = (select auth.uid())) when 'user' then 'community' when 'partner' then 'partner' else 'none' end and (
+      exists (select 1 from public.ponto_cego_partners p where p.id = partner_id and p.owner_user_id = (select auth.uid())) or
     (
       is_active = true and
       stock_remaining > 0 and
@@ -580,50 +650,50 @@ create policy "read approved active offers or own offers"
         select 1 from public.ponto_cego_partners p
         where p.id = partner_id and p.approval_status = 'approved'
       )
-    )
+    ))
   );
 
 drop policy if exists "approved partner owners insert offers" on public.ponto_cego_partner_offers;
-create policy "approved partner owners insert offers"
+create policy "admins insert organization rewards"
   on public.ponto_cego_partner_offers for insert to authenticated
   with check (
+    public.ponto_cego_is_admin() and
     exists (
       select 1 from public.ponto_cego_partners p
       where p.id = partner_id
-        and p.owner_user_id = (select auth.uid())
-        and p.approval_status = 'approved'
+        and p.organization_id = public.ponto_cego_current_org()
     )
   );
 
 drop policy if exists "approved partner owners update own offers" on public.ponto_cego_partner_offers;
-create policy "approved partner owners update own offers"
+create policy "admins update organization rewards"
   on public.ponto_cego_partner_offers for update to authenticated
   using (
+    public.ponto_cego_is_admin() and
     exists (
       select 1 from public.ponto_cego_partners p
       where p.id = partner_id
-        and p.owner_user_id = (select auth.uid())
-        and p.approval_status = 'approved'
+        and p.organization_id = public.ponto_cego_current_org()
     )
   )
   with check (
+    public.ponto_cego_is_admin() and
     exists (
       select 1 from public.ponto_cego_partners p
       where p.id = partner_id
-        and p.owner_user_id = (select auth.uid())
-        and p.approval_status = 'approved'
+        and p.organization_id = public.ponto_cego_current_org()
     )
   );
 
 drop policy if exists "approved partner owners delete own offers" on public.ponto_cego_partner_offers;
-create policy "approved partner owners delete own offers"
+create policy "admins delete organization rewards"
   on public.ponto_cego_partner_offers for delete to authenticated
   using (
+    public.ponto_cego_is_admin() and
     exists (
       select 1 from public.ponto_cego_partners p
       where p.id = partner_id
-        and p.owner_user_id = (select auth.uid())
-        and p.approval_status = 'approved'
+        and p.organization_id = public.ponto_cego_current_org()
     )
   );
 
@@ -633,18 +703,17 @@ create policy "read own or own-partner redemptions"
   on public.ponto_cego_redemptions for select to authenticated
   using (
     user_id = (select auth.uid()) or
-    public.ponto_cego_is_admin() or
-    exists (
-      select 1 from public.ponto_cego_partners p
-      where p.id = partner_id and p.owner_user_id = (select auth.uid())
-    )
+    (public.ponto_cego_is_admin() and exists (select 1 from public.ponto_cego_partners p where p.id = partner_id and p.organization_id = public.ponto_cego_current_org()))
   );
 
 -- Point transactions RLS: user reads own; admin reads all.
 drop policy if exists "users read own point transactions" on public.ponto_cego_point_transactions;
 create policy "users read own point transactions"
   on public.ponto_cego_point_transactions for select to authenticated
-  using (user_id = (select auth.uid()) or public.ponto_cego_is_admin());
+  using (
+    user_id = (select auth.uid()) or
+    (public.ponto_cego_is_admin() and exists (select 1 from public.ponto_cego_profiles p where p.id = user_id and p.organization_id = public.ponto_cego_current_org()))
+  );
 
 -- 11. Private storage bucket & privacy-preserving photo policies
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -667,12 +736,21 @@ create policy "ponto cego authors and admins view report photos"
   using (
     bucket_id = 'ponto-cego-report-photos' and
     (
-      public.ponto_cego_is_admin() or
+      (public.ponto_cego_is_admin() and exists (
+        select 1 from public.ponto_cego_reports r
+        where r.id::text = (storage.foldername(name))[2]
+          and r.organization_id::text = (storage.foldername(name))[1]
+          and r.organization_id = public.ponto_cego_current_org()
+      )) or
       exists (
         select 1 from public.ponto_cego_reports r
         where r.id::text = (storage.foldername(name))[2]
-          and r.organization_id = (storage.foldername(name))[1]
-          and r.author_id = (select auth.uid())
+          and r.organization_id::text = (storage.foldername(name))[1]
+          and (r.author_id = (select auth.uid()) or exists (
+            select 1 from public.ponto_cego_partners p
+            where p.id = r.assigned_partner_id and p.owner_user_id = (select auth.uid())
+              and p.approval_status = 'approved'
+          ))
       )
     )
   );
@@ -685,8 +763,10 @@ create policy "ponto cego authors upload report photos"
     exists (
       select 1 from public.ponto_cego_reports r
       where r.id::text = (storage.foldername(name))[2]
-        and r.organization_id = (storage.foldername(name))[1]
+        and r.organization_id::text = (storage.foldername(name))[1]
         and r.author_id = (select auth.uid())
+        and r.moderation_status = 'pending'
+        and exists (select 1 from public.ponto_cego_profiles p where p.id = (select auth.uid()) and p.role = 'user')
     )
   );
 
@@ -698,8 +778,9 @@ create policy "ponto cego authors delete report photos"
     exists (
       select 1 from public.ponto_cego_reports r
       where r.id::text = (storage.foldername(name))[2]
-        and r.organization_id = (storage.foldername(name))[1]
+        and r.organization_id::text = (storage.foldername(name))[1]
         and r.author_id = (select auth.uid())
+        and r.moderation_status = 'pending'
     )
   );
 
@@ -763,6 +844,7 @@ end;
 $$;
 
 -- Privacy-preserving community report feed (masks exact details and private photos for other users)
+drop function if exists public.ponto_cego_list_community_reports();
 create or replace function public.ponto_cego_list_community_reports()
 returns table (
   id uuid,
@@ -779,13 +861,18 @@ returns table (
   description text,
   category text,
   status text,
+  priority text,
   moderation_status text,
   expected_points integer,
   moderation_note text,
   duplicate_of_report_id uuid,
   created_at timestamptz,
   photo_path text,
-  updates jsonb
+  updates jsonb,
+  assigned_partner_id uuid,
+  exact_location_detail text,
+  is_assigned_to_viewer boolean,
+  resolution_validated boolean
 )
 language sql
 stable
@@ -805,7 +892,10 @@ as $$
     r.location_id,
     coalesce(nullif(l.city, ''), l.block) as location_block,
     case
-      when r.author_id = me.uid or me.is_admin then l.room
+      when r.author_id = me.uid or me.is_admin or exists (
+        select 1 from public.ponto_cego_partners p
+        where p.id = r.assigned_partner_id and p.owner_user_id = me.uid
+      ) then l.room
       else coalesce(nullif(l.neighborhood, ''), r.public_area_label)
     end as location_room,
     l.city as location_city,
@@ -814,14 +904,33 @@ as $$
     r.title,
     r.description,
     r.category,
-    r.status,
+    case when r.status = 'resolved' and not r.resolution_validated
+              and r.author_id = me.uid and not me.is_admin
+         then 'progress' else r.status end as status,
+    r.priority,
     r.moderation_status,
     r.expected_points,
     r.moderation_note,
     r.duplicate_of_report_id,
     r.created_at,
-    case when r.author_id = me.uid or me.is_admin then r.photo_path else null end as photo_path,
-    r.updates
+    case when r.author_id = me.uid or me.is_admin or exists (
+      select 1 from public.ponto_cego_partners p
+      where p.id = r.assigned_partner_id and p.owner_user_id = me.uid
+    ) then r.photo_path else null end as photo_path,
+    case when not r.resolution_validated and not me.is_admin
+      and not exists (select 1 from public.ponto_cego_partners p where p.id = r.assigned_partner_id and p.owner_user_id = me.uid)
+      then coalesce((select jsonb_agg(
+        case when item ->> 'status' = 'resolved' then jsonb_set(item, '{status}', '"progress"'::jsonb) else item end
+        order by ordinality
+      ) from jsonb_array_elements(r.updates) with ordinality as history(item, ordinality)), '[]'::jsonb)
+      else r.updates end,
+    r.assigned_partner_id,
+    case when r.author_id = me.uid or me.is_admin or exists (
+      select 1 from public.ponto_cego_partners p
+      where p.id = r.assigned_partner_id and p.owner_user_id = me.uid
+    ) then r.exact_location_detail else null end as exact_location_detail,
+    exists (select 1 from public.ponto_cego_partners p where p.id = r.assigned_partner_id and p.owner_user_id = me.uid) as is_assigned_to_viewer,
+    r.resolution_validated
   from public.ponto_cego_reports r
   join public.ponto_cego_locations l on l.id = r.location_id
   cross join me
@@ -830,9 +939,186 @@ as $$
       r.author_id = me.uid
       or me.is_admin
       or r.moderation_status = 'approved'
+      or exists (
+        select 1 from public.ponto_cego_partners p
+        where p.id = r.assigned_partner_id and p.owner_user_id = me.uid
+          and p.approval_status = 'approved' and p.organization_id = r.organization_id
+      )
     )
   order by r.created_at desc;
 $$;
+
+-- Admin assignment, partner progress updates, and one-time validated partner credits.
+create or replace function public.ponto_cego_set_report_priority(p_report_id uuid, p_priority text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_user uuid := (select auth.uid()); v_report public.ponto_cego_reports%rowtype;
+begin
+  if not public.ponto_cego_is_admin() then raise exception 'Only administrators can set report priority.'; end if;
+  if p_priority not in ('low','normal','high','urgent') then raise exception 'Invalid report priority.'; end if;
+  select * into v_report from public.ponto_cego_reports where id = p_report_id for update;
+  if not found or v_report.organization_id <> public.ponto_cego_current_org() then raise exception 'Report not found in this organization.'; end if;
+  update public.ponto_cego_reports set priority = p_priority,
+    updates = coalesce(updates,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('status',status,'note',concat('Priority set to ',p_priority,'.'),'at',now(),'actorId',v_user))
+  where id = p_report_id;
+end; $$;
+
+drop function if exists public.ponto_cego_edit_own_pending_report(uuid, text, text);
+create or replace function public.ponto_cego_edit_own_pending_report(
+  p_report_id uuid,
+  p_title text,
+  p_description text,
+  p_category text,
+  p_location_id uuid,
+  p_exact_location_detail text,
+  p_photo_path text,
+  p_remove_photo boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_user uuid := (select auth.uid());
+  v_report public.ponto_cego_reports%rowtype;
+  v_location public.ponto_cego_locations%rowtype;
+begin
+  if not exists (
+    select 1 from public.ponto_cego_profiles p
+    where p.id = v_user and p.role = 'user'
+  ) then
+    raise exception 'Only community users can edit reports.';
+  end if;
+  if char_length(trim(coalesce(p_title, ''))) not between 5 and 100
+    or char_length(trim(coalesce(p_description, ''))) not between 15 and 2000
+    or p_category is null
+    or p_category not in ('mobility', 'signage', 'access', 'communication', 'other')
+    or char_length(trim(coalesce(p_exact_location_detail, ''))) > 140 then
+    raise exception 'Report information is invalid.';
+  end if;
+  if p_remove_photo and p_photo_path is not null then
+    raise exception 'Choose either a new photo or photo removal.';
+  end if;
+
+  select * into v_report
+  from public.ponto_cego_reports
+  where id = p_report_id
+  for update;
+  if not found
+    or v_report.author_id <> v_user
+    or v_report.organization_id <> public.ponto_cego_current_org()
+    or v_report.moderation_status <> 'pending'
+    or v_report.status <> 'open'
+    or v_report.assigned_partner_id is not null
+    or v_report.resolution_validated then
+    raise exception 'Only your own unverified pending reports can be edited.';
+  end if;
+
+  select * into v_location
+  from public.ponto_cego_locations
+  where id = p_location_id
+    and organization_id = v_report.organization_id;
+  if not found then
+    raise exception 'Choose a location in your organization.';
+  end if;
+  if p_photo_path is not null and (
+    array_length(string_to_array(p_photo_path, '/'), 1) <> 3
+    or split_part(p_photo_path, '/', 1) <> v_report.organization_id::text
+    or split_part(p_photo_path, '/', 2) <> v_report.id::text
+    or split_part(p_photo_path, '/', 3) not like 'photo-%.jpg'
+  ) then
+    raise exception 'Photo path does not belong to this report.';
+  end if;
+
+  update public.ponto_cego_reports
+  set title = trim(p_title),
+      description = trim(p_description),
+      category = p_category,
+      location_id = p_location_id,
+      public_area_label = case
+        when nullif(trim(v_location.city), '') is not null
+          and nullif(trim(v_location.neighborhood), '') is not null
+          then trim(v_location.city) || ' · ' || trim(v_location.neighborhood)
+        when nullif(trim(v_location.city), '') is not null
+          then trim(v_location.city)
+        else v_location.block
+      end,
+      exact_location_detail = nullif(trim(coalesce(p_exact_location_detail, '')), ''),
+      photo_path = case
+        when p_remove_photo then null
+        when p_photo_path is not null then p_photo_path
+        else photo_path
+      end,
+      updates = coalesce(updates, '[]'::jsonb) || jsonb_build_array(
+        jsonb_build_object(
+          'status', v_report.status,
+          'note', 'Report edited by author.',
+          'at', now(),
+          'actorId', v_user
+        )
+      )
+  where id = p_report_id;
+end;
+$$;
+
+-- Admin assignment, partner progress updates, and one-time validated partner credits.
+create or replace function public.ponto_cego_assign_report(p_report_id uuid, p_partner_id uuid)
+returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_admin uuid := (select auth.uid()); v_report public.ponto_cego_reports%rowtype;
+begin
+  if not public.ponto_cego_is_admin() then raise exception 'Apenas administradores podem encaminhar relatos.'; end if;
+  select * into v_report from public.ponto_cego_reports where id = p_report_id for update;
+  if found and v_report.organization_id <> public.ponto_cego_current_org() then raise exception 'Report belongs to a different organization.'; end if;
+  if not found or v_report.moderation_status <> 'approved' then raise exception 'Apenas relatos aprovados podem ser encaminhados.'; end if;
+  if not exists (select 1 from public.ponto_cego_partners p where p.id = p_partner_id and p.organization_id = v_report.organization_id and p.approval_status = 'approved') then
+    raise exception 'Empresa aprovada nǜo encontrada nesta organiza��ǜo.';
+  end if;
+  update public.ponto_cego_reports set assigned_partner_id = p_partner_id, status = 'review', resolution_validated = false,
+    updates = coalesce(updates, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('status','review','note','Relato encaminhado �� empresa responsǭvel.','at',now(),'actorId',v_admin))
+  where id = p_report_id;
+end; $$;
+
+create or replace function public.ponto_cego_partner_update_report(p_report_id uuid, p_status text, p_note text default '')
+returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_user uuid := (select auth.uid()); v_partner public.ponto_cego_partners%rowtype; v_report public.ponto_cego_reports%rowtype;
+begin
+  if p_status not in ('progress','resolved') then raise exception 'Status de empresa invǭlido.'; end if;
+  select * into v_partner from public.ponto_cego_partners where owner_user_id = v_user and approval_status = 'approved';
+  if not found then raise exception 'Empresa aprovada nǜo encontrada.'; end if;
+  select * into v_report from public.ponto_cego_reports where id = p_report_id for update;
+  if not found or v_report.assigned_partner_id is distinct from v_partner.id or v_report.organization_id <> v_partner.organization_id then
+    raise exception 'Este relato nǜo estǭ atribuido �� sua empresa.';
+  end if;
+  if v_report.moderation_status <> 'approved' or v_report.status = 'resolved' then raise exception 'Este relato nǜo aceita novas atualiza��ǟes.'; end if;
+  update public.ponto_cego_reports set status = p_status, resolution_validated = false,
+    updates = coalesce(updates, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('status',p_status,'note',coalesce(nullif(trim(p_note),''),'Andamento atualizado pela empresa.'),'at',now(),'actorId',v_user))
+  where id = p_report_id;
+end; $$;
+
+create or replace function public.ponto_cego_validate_resolution(p_report_id uuid)
+returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare v_report public.ponto_cego_reports%rowtype; v_partner public.ponto_cego_partners%rowtype; v_points integer; v_admin uuid := (select auth.uid()); v_credited boolean;
+begin
+  if not public.ponto_cego_is_admin() then raise exception 'Apenas administradores podem validar conclusǟes.'; end if;
+  select * into v_report from public.ponto_cego_reports where id = p_report_id for update;
+  if not found or v_report.organization_id <> public.ponto_cego_current_org() or v_report.status <> 'resolved' or v_report.assigned_partner_id is null then raise exception 'Relato sem conclusǜo pendente para validar.'; end if;
+  if v_report.resolution_validated then return false; end if;
+  if v_report.moderation_status <> 'approved' then raise exception 'Only approved reports can receive resolution points.'; end if;
+  select * into v_partner from public.ponto_cego_partners where id = v_report.assigned_partner_id and approval_status = 'approved';
+  if not found then raise exception 'Empresa atribuida nǜo estǭ aprovada.'; end if;
+  select points_per_resolved_report into v_points from public.ponto_cego_app_settings where id = 1;
+  insert into public.ponto_cego_point_transactions(user_id,type,amount,report_id,note)
+  values(v_partner.owner_user_id,'credit_resolution',coalesce(v_points,50),v_report.id,concat('Barreira resolvida: ',v_report.title))
+  on conflict (report_id) where type = 'credit_resolution' and report_id is not null do nothing;
+  v_credited := found;
+  update public.ponto_cego_reports set resolution_validated = true,
+    updates = coalesce(updates,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('status','resolved','note','Conclusǜo validada pela administra��ǜo.','at',now(),'actorId',v_admin))
+  where id = p_report_id;
+  return v_credited;
+end; $$;
 
 -- Configure points per approved report (admin only)
 create or replace function public.ponto_cego_update_points_setting(p_points integer)
@@ -857,6 +1143,15 @@ begin
   return p_points;
 end;
 $$;
+
+create or replace function public.ponto_cego_update_resolution_points_setting(p_points integer)
+returns integer language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.ponto_cego_is_admin() then raise exception 'Only admins can update resolution points.'; end if;
+  if p_points is null or p_points <= 0 or p_points > 10000 then raise exception 'Resolution points must be between 1 and 10000.'; end if;
+  update public.ponto_cego_app_settings set points_per_resolved_report = p_points, updated_at = now() where id = 1;
+  return p_points;
+end; $$;
 
 -- Moderate report (approve / reject / duplicate) + separate resolution status update, atomic & idempotent
 create or replace function public.ponto_cego_moderate_report(
@@ -900,6 +1195,10 @@ begin
     raise exception 'Relato não encontrado.';
   end if;
 
+  if v_report.organization_id <> public.ponto_cego_current_org() then raise exception 'Report belongs to a different organization.'; end if;
+  if v_report.assigned_partner_id is not null and p_resolution_status = 'resolved' and v_report.status <> 'resolved' then
+    raise exception 'The company must report completion before admin validation.';
+  end if;
   v_new_resolution := coalesce(nullif(p_resolution_status, ''), v_report.status);
   if v_new_resolution not in ('open', 'review', 'progress', 'resolved') then
     raise exception 'Andamento de resolução inválido.';
@@ -917,7 +1216,8 @@ begin
           else 'Andamento atualizado pela moderação.'
         end
       ),
-      'at', now()
+      'at', now(),
+      'actorId', v_admin_id
     )
   );
 
@@ -987,6 +1287,7 @@ begin
     raise exception 'Solicitação de parceria não encontrada.';
   end if;
 
+  if v_partner.organization_id <> public.ponto_cego_current_org() then raise exception 'Partner request belongs to another organization.'; end if;
   update public.ponto_cego_partners
   set approval_status = p_decision,
       review_note = nullif(trim(p_note), ''),
@@ -999,6 +1300,9 @@ begin
     update public.ponto_cego_profiles
     set role = case when role = 'admin' then 'admin' else 'partner' end
     where id = v_partner.owner_user_id;
+  else
+    update public.ponto_cego_profiles set role = 'user'
+    where id = v_partner.owner_user_id and role = 'partner';
   end if;
 
   return jsonb_build_object(
@@ -1009,6 +1313,7 @@ end;
 $$;
 
 -- Public catalog of approved partners and active offers (preserves private registration data)
+drop function if exists public.ponto_cego_list_public_catalog();
 create or replace function public.ponto_cego_list_public_catalog()
 returns table (
   offer_id uuid,
@@ -1024,7 +1329,8 @@ returns table (
   stock_remaining integer,
   valid_until timestamptz,
   usage_terms text,
-  accessibility_info text
+  accessibility_info text,
+  audience text
 )
 language sql
 stable
@@ -1045,11 +1351,16 @@ as $$
     o.stock_remaining,
     o.valid_until,
     o.usage_terms,
-    o.accessibility_info
+    o.accessibility_info,
+    o.audience
   from public.ponto_cego_partner_offers o
   join public.ponto_cego_partners p on p.id = o.partner_id
   where p.approval_status = 'approved'
     and o.is_active = true
+    and o.audience = case coalesce((select role from public.ponto_cego_profiles where id = (select auth.uid())), 'user') when 'user' then 'community' when 'partner' then 'partner' else 'none' end
+    and (coalesce((select role from public.ponto_cego_profiles where id = (select auth.uid())), 'user') <> 'partner' or exists (
+      select 1 from public.ponto_cego_partners mine where mine.owner_user_id = (select auth.uid()) and mine.approval_status = 'approved' and mine.organization_id = public.ponto_cego_current_org()
+    ))
     and o.stock_remaining > 0
     and o.valid_until > now()
   order by o.points_cost asc, o.created_at desc;
@@ -1079,6 +1390,14 @@ begin
   if v_user_id is null then
     raise exception 'Entre novamente para continuar.';
   end if;
+
+  if not exists (
+    select 1 from public.ponto_cego_profiles p
+    where p.id = v_user_id and p.role in ('user', 'partner')
+  ) then raise exception 'Este perfil nǜo pode resgatar recompensas.'; end if;
+  if (select role from public.ponto_cego_profiles where id = v_user_id) = 'partner' and not exists (
+    select 1 from public.ponto_cego_partners mine where mine.owner_user_id = v_user_id and mine.approval_status = 'approved' and mine.organization_id = public.ponto_cego_current_org()
+  ) then raise exception 'A empresa precisa estar aprovada para resgatar recompensas.'; end if;
 
   if nullif(trim(coalesce(p_idempotency_key, '')), '') is null then
     raise exception 'Chave de idempotência obrigatória.';
@@ -1113,9 +1432,14 @@ begin
   if not found or v_partner.approval_status <> 'approved' then
     raise exception 'Esta empresa parceira não está ativa para resgates.';
   end if;
+  if v_partner.organization_id <> public.ponto_cego_current_org() then raise exception 'Offer belongs to another organization.'; end if;
 
   if not v_offer.is_active or v_offer.valid_until <= now() then
     raise exception 'Esta oferta expirou ou foi pausada.';
+  end if;
+
+  if v_offer.audience <> case (select role from public.ponto_cego_profiles where id = v_user_id) when 'user' then 'community' when 'partner' then 'partner' else 'none' end then
+    raise exception 'Esta recompensa nǜo estǭ disponǧvel para o seu perfil.';
   end if;
 
   if v_offer.stock_remaining <= 0 then
@@ -1255,6 +1579,9 @@ begin
   if v_redemption.user_id <> v_caller and not public.ponto_cego_is_admin() then
     raise exception 'Você não tem permissão para alterar este resgate.';
   end if;
+  if not exists (select 1 from public.ponto_cego_partners p where p.id = v_redemption.partner_id and p.organization_id = public.ponto_cego_current_org()) then
+    raise exception 'Redemption belongs to another organization.';
+  end if;
 
   if v_redemption.status <> 'active' then
     raise exception 'Somente resgates ativos podem ser cancelados ou estornados.';
@@ -1316,12 +1643,12 @@ as $$
       p.id as user_id,
       p.public_alias,
       p.ranking_visible,
-      coalesce(sum(case when tx.type = 'credit_report' then tx.amount else 0 end), 0)::bigint as earned_points,
-      count(case when tx.type = 'credit_report' then 1 end)::bigint as approved_reports_count,
-      max(case when tx.type = 'credit_report' then tx.created_at end) as last_credit_at
+      coalesce(sum(case when (p.role = 'user' and tx.type = 'credit_report') or (p.role = 'partner' and tx.type = 'credit_resolution') then tx.amount else 0 end), 0)::bigint as earned_points,
+      count(case when (p.role = 'user' and tx.type = 'credit_report') or (p.role = 'partner' and tx.type = 'credit_resolution') then 1 end)::bigint as approved_reports_count,
+      max(case when (p.role = 'user' and tx.type = 'credit_report') or (p.role = 'partner' and tx.type = 'credit_resolution') then tx.created_at end) as last_credit_at
     from public.ponto_cego_profiles p
     left join public.ponto_cego_point_transactions tx on tx.user_id = p.id
-    where p.organization_id = coalesce(public.ponto_cego_current_org(), 'osm-community')
+    where p.organization_id = coalesce(public.ponto_cego_current_org(), 'osm-community') and p.role in ('user','partner')
     group by p.id, p.public_alias, p.ranking_visible
   ),
   ranked as (
@@ -1361,11 +1688,11 @@ as $$
   me_tx as (
     select
       coalesce(sum(amount), 0)::bigint as available_balance,
-      coalesce(sum(case when type = 'credit_report' then amount else 0 end), 0)::bigint as earned_points,
+      coalesce(sum(case when (select role from public.ponto_cego_profiles where id = (select auth.uid())) = 'user' and type = 'credit_report' then amount when (select role from public.ponto_cego_profiles where id = (select auth.uid())) = 'partner' and type = 'credit_resolution' then amount else 0 end), 0)::bigint as earned_points,
       coalesce(sum(case when type = 'debit_redemption' then -amount else 0 end), 0)::bigint as spent_points,
       coalesce(sum(case when type = 'refund_redemption' then amount else 0 end), 0)::bigint as refunded_points
     from public.ponto_cego_point_transactions
-    where user_id = (select auth.uid())
+    where user_id = (select auth.uid()) and exists (select 1 from public.ponto_cego_profiles p where p.id = (select auth.uid()) and p.role in ('user','partner'))
   )
   select jsonb_build_object(
     'available_balance', me_tx.available_balance,
@@ -1375,6 +1702,7 @@ as $$
     'rank_position', (select rank_position from lb where is_current_user limit 1),
     'approved_reports_count', coalesce((select approved_reports_count from lb where is_current_user limit 1), 0),
     'points_per_approved_report', coalesce((select points_per_approved_report from public.ponto_cego_app_settings where id = 1), 50)
+    ,'points_per_resolved_report', coalesce((select points_per_resolved_report from public.ponto_cego_app_settings where id = 1), 50)
   )
   from me_tx;
 $$;
@@ -1416,16 +1744,23 @@ grant execute on function
   public.ponto_cego_ensure_osm_location(text, text, text, text, text, text, double precision, double precision),
   public.ponto_cego_list_community_reports(),
   public.ponto_cego_update_points_setting(integer),
+  public.ponto_cego_update_resolution_points_setting(integer),
   public.ponto_cego_moderate_report(uuid, text, text, uuid, text),
+  public.ponto_cego_edit_own_pending_report(uuid, text, text, text, uuid, text, text, boolean),
+  public.ponto_cego_set_report_priority(uuid, text),
+  public.ponto_cego_assign_report(uuid, uuid),
+  public.ponto_cego_partner_update_report(uuid, text, text),
+  public.ponto_cego_validate_resolution(uuid),
   public.ponto_cego_review_partner(uuid, text, text),
   public.ponto_cego_resubmit_partner(),
   public.ponto_cego_list_public_catalog(),
   public.ponto_cego_redeem_offer(uuid, text),
-  public.ponto_cego_validate_redemption_code(text),
   public.ponto_cego_refund_redemption(uuid, text),
   public.ponto_cego_get_leaderboard(),
   public.ponto_cego_get_my_wallet()
 to authenticated;
+
+revoke execute on function public.ponto_cego_validate_redemption_code(text) from authenticated;
 
 grant execute on function
   public.ponto_cego_list_public_catalog(),

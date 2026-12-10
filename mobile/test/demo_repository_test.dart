@@ -49,6 +49,42 @@ void main() {
     },
   );
 
+  test(
+    'migra exemplo resolvido sem empresa para fora da fila de validação',
+    () async {
+      final data = jsonDecode(store.value!) as Map<String, dynamic>;
+      data['schema'] = 2;
+      final reports = data['reports'] as List;
+      final index = reports.indexWhere(
+        (raw) => (raw as Map)['id'] == 'example-path',
+      );
+      final example = Map<String, dynamic>.from(reports[index] as Map);
+      example['resolutionValidated'] = false;
+      reports[index] = example;
+      store.value = jsonEncode(data);
+
+      final migrated = DemoRepository(store);
+      await migrated.initialize();
+      expect((jsonDecode(store.value!) as Map)['schema'], 3);
+
+      await migrated.signIn(demoAdminEmail, demoPassword);
+      expect(
+        (await migrated.getReport('example-path'))!.resolutionValidated,
+        isTrue,
+      );
+      expect(
+        (await migrated.getLeaderboard()).any(
+          (entry) => entry.publicAlias == 'Coordenação',
+        ),
+        isFalse,
+      );
+      await expectLater(
+        migrated.validateResolution('example-path'),
+        throwsA(isA<AppFailure>()),
+      );
+    },
+  );
+
   test('cadastro local valida dados e impede e-mail duplicado', () async {
     await expectLater(
       repository.signUp('A', 'invalid', '123'),
@@ -96,13 +132,67 @@ void main() {
       final peer = await second.signIn('lucas@pontocego.demo', demoPassword);
       final peerReports = await second.listReports();
       expect(peerReports.any((r) => r.id == report.id), isFalse);
-      final anaApproved = peerReports.firstWhere(
-        (r) => r.id == 'example-sign',
-      );
+      final anaApproved = peerReports.firstWhere((r) => r.id == 'example-sign');
       expect(anaApproved.canViewPrivateDetails(peer), isFalse);
       expect(anaApproved.exactLocationDetail, isNull);
     },
   );
+
+  test('comunidade edita todos os campos somente antes da verificação', () async {
+    final user = await repository.signIn(demoEmail, demoPassword);
+    final report = await repository.createReport(draft);
+    final edited = NewReport(
+      title: 'Rampa bloqueada na Avenida Paulista',
+      description:
+          'Uma estrutura impede a passagem segura de pessoas com mobilidade reduzida.',
+      category: Category.access,
+      locationId: demoLocations[1].id,
+      location: demoLocations[1],
+      exactLocationDetail: 'Em frente ao portão principal',
+      photoBase64: base64Encode([1, 2, 3]),
+    );
+
+    await repository.updateOwnPendingReport(
+      report.id,
+      edited,
+      removePhoto: false,
+    );
+    var updated = await repository.getReport(report.id);
+    expect(updated!.title, edited.title);
+    expect(updated.description, edited.description);
+    expect(updated.category, edited.category);
+    expect(updated.locationId, edited.locationId);
+    expect(updated.exactLocationDetail, edited.exactLocationDetail);
+    expect(updated.photoBase64, edited.photoBase64);
+    expect(updated.updates.last.actorId, user.id);
+
+    final withoutPhoto = NewReport(
+      title: edited.title,
+      description: edited.description,
+      category: edited.category,
+      locationId: edited.locationId,
+      location: edited.location,
+      exactLocationDetail: edited.exactLocationDetail,
+    );
+    await repository.updateOwnPendingReport(
+      report.id,
+      withoutPhoto,
+      removePhoto: true,
+    );
+    updated = await repository.getReport(report.id);
+    expect(updated!.photoBase64, isNull);
+
+    await repository.signIn(demoAdminEmail, demoPassword);
+    await repository.moderateReport(
+      reportId: report.id,
+      moderationStatus: ModerationStatus.approved,
+    );
+    await repository.signIn(demoEmail, demoPassword);
+    await expectLater(
+      repository.updateOwnPendingReport(report.id, edited, removePhoto: false),
+      throwsA(isA<AppFailure>()),
+    );
+  });
 
   test(
     'filtros combinam título sem acentos, local, status, categoria e autoria',
@@ -209,12 +299,7 @@ void main() {
       expect(updatedWallet.rankPosition, 1);
 
       final txs = await repository.listPointTransactions();
-      expect(
-        txs
-            .where((t) => t.reportId == created.id)
-            .length,
-        1,
-      );
+      expect(txs.where((t) => t.reportId == created.id).length, 1);
 
       // 4. Usuário resgata serviço (80 pts) e idempotência impede cobrança dupla
       final offers = await repository.listActiveCatalog();
@@ -280,7 +365,10 @@ void main() {
       final offers = await repository.listActiveCatalog();
       final expensive = offers.firstWhere((o) => o.pointsCost == 80);
       await expectLater(
-        repository.redeemOffer(offerId: expensive.id, idempotencyKey: 'k-insuf'),
+        repository.redeemOffer(
+          offerId: expensive.id,
+          idempotencyKey: 'k-insuf',
+        ),
         throwsA(isA<AppFailure>()),
       );
 
@@ -414,6 +502,129 @@ void main() {
       );
       expect(store.value, 'broken data');
       expect(store.writes, writes);
+    },
+  );
+  test(
+    'company points require admin validation and reward categories stay separate',
+    () async {
+      final user = await repository.signIn(demoEmail, demoPassword);
+      final communityCatalog = await repository.listActiveCatalog();
+      expect(
+        communityCatalog.every((r) => r.audience == RewardAudience.community),
+        isTrue,
+      );
+      final partnerReward = (jsonDecode(store.value!)['offers'] as List)
+          .map(
+            (r) => PartnerOffer.fromJson(Map<String, dynamic>.from(r as Map)),
+          )
+          .firstWhere((r) => r.audience == RewardAudience.partner);
+      await expectLater(
+        repository.redeemOffer(
+          offerId: partnerReward.id,
+          idempotencyKey: 'wrong-audience',
+        ),
+        throwsA(isA<AppFailure>()),
+      );
+
+      await repository.signIn(demoAdminEmail, demoPassword);
+      await repository.assignReport('example-sign', 'partner-cafe-paulista');
+      await repository.setReportPriority('example-sign', ReportPriority.urgent);
+      await repository.signIn(demoPartnerEmail, demoPassword);
+      expect(
+        (await repository.getReport('example-sign'))!.priority,
+        ReportPriority.urgent,
+      );
+      expect(
+        (await repository.listActiveCatalog()).every(
+          (r) => r.audience == RewardAudience.partner,
+        ),
+        isTrue,
+      );
+      await expectLater(
+        repository.createReport(draft),
+        throwsA(isA<AppFailure>()),
+      );
+      await repository.updateAssignedReport(
+        'example-sign',
+        ReportStatus.progress,
+        'Team started work.',
+      );
+      await repository.updateAssignedReport(
+        'example-sign',
+        ReportStatus.resolved,
+        'The barrier was removed.',
+      );
+      expect((await repository.getWallet()).availableBalance, 0);
+
+      await repository.signIn(demoAdminEmail, demoPassword);
+      expect(await repository.validateResolution('example-sign'), isTrue);
+      expect(await repository.validateResolution('example-sign'), isFalse);
+      await repository.signIn(demoPartnerEmail, demoPassword);
+      expect(
+        (await repository.getWallet()).availableBalance,
+        defaultPointsPerReport,
+      );
+      final companyOffer = (await repository.listActiveCatalog()).singleWhere(
+        (r) => r.audience == RewardAudience.partner,
+      );
+      await repository.redeemOffer(
+        offerId: companyOffer.id,
+        idempotencyKey: 'partner-reward',
+      );
+      expect(
+        (await repository.getWallet()).availableBalance,
+        defaultPointsPerReport - companyOffer.pointsCost,
+      );
+
+      await repository.signIn(demoAdminEmail, demoPassword);
+      expect((await repository.getWallet()).availableBalance, 0);
+      await expectLater(
+        repository.createReport(draft),
+        throwsA(isA<AppFailure>()),
+      );
+      expect(user.role, UserRole.user);
+    },
+  );
+
+  test(
+    'partner signup remains pending and only an admin can create another admin',
+    () async {
+      final newUser = await repository.signUpPartner(
+        name: 'Lucas Test',
+        email: 'lucas.test@example.test',
+        password: 'Senha12345',
+        companyName: 'Test Company',
+        documentId: '12.345.678/0001-22',
+        city: 'Santos',
+        commercialContact: 'contact@example.test',
+        accessibilitySummary: 'Accessible service.',
+      );
+      expect(newUser!.role, UserRole.user);
+      final application = await repository.getMyPartnerApplication();
+      expect(application!.approvalStatus, PartnerApprovalStatus.pending);
+      await expectLater(
+        repository.createAdminAccount(
+          'Unauthorized Admin',
+          'x@example.test',
+          'Senha12345',
+        ),
+        throwsA(isA<AppFailure>()),
+      );
+      await repository.signIn(demoAdminEmail, demoPassword);
+      await repository.reviewPartner(
+        partnerId: application.id,
+        decision: PartnerApprovalStatus.approved,
+      );
+      await repository.createAdminAccount(
+        'New Admin',
+        'admin.new@example.test',
+        'Senha12345',
+      );
+      final promoted = await repository.signIn(
+        'admin.new@example.test',
+        'Senha12345',
+      );
+      expect(promoted.role, UserRole.admin);
     },
   );
 }

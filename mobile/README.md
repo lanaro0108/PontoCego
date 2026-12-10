@@ -117,6 +117,8 @@ Os modelos locais têm identificadores, `organizationId`, `authorId`, `locationI
 
 Interfaces em português brasileiro, foco e validações nativos, ícones com rótulos, status por texto e cor, alvos de toque Material, conteúdo rolável e fonte ajustável pelas preferências do sistema. As preferências **Contraste reforçado** e **Reduzir movimento** são persistidas. A preferência de redução de movimento do sistema também é respeitada.
 
+O Widget oficial VLibras é carregado na versão Flutter Web e depende de conexão com a internet. A integração nativa ainda não está disponível no app Android/iOS; nesses dispositivos, permanecem disponíveis TalkBack e VoiceOver.
+
 ```bash
 flutter pub get
 dart format .
