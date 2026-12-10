@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -28,7 +29,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _editAlias(CommunityUser user) async {
-    final controller = TextEditingController(text: user.displayAlias);
+    var alias = user.displayAlias;
     var visible = user.rankingVisible;
     final saved = await showDialog<bool>(
       context: context,
@@ -38,9 +39,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(
-                controller: controller,
+              TextFormField(
+                initialValue: alias,
                 maxLength: 40,
+                onChanged: (value) => alias = value,
                 decoration: const InputDecoration(
                   labelText: 'Apelido público autorizado',
                 ),
@@ -69,19 +71,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ),
       ),
     );
-    if (saved != true || !mounted) {
-      controller.dispose();
-      return;
-    }
+    if (saved != true || !mounted) return;
     setState(() => _busy = true);
     try {
-      await ref
-          .read(appControllerProvider)
-          .updateAlias(controller.text, visible);
+      await ref.read(appControllerProvider).updateAlias(alias, visible);
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
-      controller.dispose();
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -121,11 +117,81 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  Future<void> _createAdminAccount() async {
+    final name = TextEditingController();
+    final email = TextEditingController();
+    final password = TextEditingController();
+    final key = GlobalKey<FormState>();
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Criar conta administrativa'),
+        content: Form(
+          key: key,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: name,
+                decoration: const InputDecoration(labelText: 'Nome'),
+                validator: (v) => requiredText(v, min: 2, max: 80),
+              ),
+              TextFormField(
+                controller: email,
+                decoration: const InputDecoration(labelText: 'E-mail'),
+                keyboardType: TextInputType.emailAddress,
+                validator: validateEmail,
+              ),
+              TextFormField(
+                controller: password,
+                decoration: const InputDecoration(labelText: 'Senha'),
+                obscureText: true,
+                validator: validatePassword,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (key.currentState!.validate()) Navigator.pop(context, true);
+            },
+            child: const Text('Criar'),
+          ),
+        ],
+      ),
+    );
+    if (created == true && mounted) {
+      setState(() => _busy = true);
+      try {
+        await ref
+            .read(appControllerProvider)
+            .createAdminAccount(name.text, email.text, password.text);
+        if (mounted)
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Conta administrativa criada.')),
+          );
+      } catch (e) {
+        if (mounted) showError(context, e);
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+    name.dispose();
+    email.dispose();
+    password.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appControllerProvider);
     final user = app.user;
     if (user == null) return const SizedBox.shrink();
+    final pendingPartner = app.isPartnerApplicationPending;
     final muted = mutedTextColor(context);
 
     return Scaffold(
@@ -165,7 +231,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
           const SizedBox(height: 7),
           Text(
-            '${user.email} · ${user.role.label}',
+            pendingPartner
+                ? '${user.email} · Empresa em análise'
+                : '${user.email} · ${user.role.label}',
             textAlign: TextAlign.center,
             style: TextStyle(color: muted, fontSize: 13),
           ),
@@ -185,42 +253,52 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     style: const TextStyle(fontSize: 12, height: 1.7),
                   ),
                 ),
-                const Divider(),
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 10,
+                if (user.role != UserRole.admin && !pendingPartner)
+                  const Divider(),
+                if (user.role != UserRole.admin && !pendingPartner)
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 10,
+                    ),
+                    leading: const Icon(
+                      Icons.badge_outlined,
+                      color: Brand.purple,
+                    ),
+                    title: const Text('Apelido público no ranking'),
+                    subtitle: Text(
+                      '${user.displayAlias} · ${user.rankingVisible ? 'Visível' : 'Anônimo'}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: const Icon(Icons.edit_outlined),
+                    onTap: _busy ? null : () => _editAlias(user),
                   ),
-                  leading: const Icon(
-                    Icons.badge_outlined,
-                    color: Brand.purple,
+                if (!pendingPartner) ...[
+                  const Divider(),
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 10,
+                    ),
+                    leading: const Icon(
+                      Icons.emoji_events_outlined,
+                      color: Brand.purple,
+                    ),
+                    title: Text(
+                      user.role == UserRole.admin
+                          ? 'Consultar ranking da organização'
+                          : 'Ranking e extrato de pontos',
+                    ),
+                    subtitle: Text(
+                      user.role == UserRole.admin
+                          ? 'Visualização do ranking, sem pontuação administrativa.'
+                          : 'Saldo: ${app.wallet.availableBalance} pts · Ranking: ${app.wallet.earnedPoints} pts',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push('/ranking'),
                   ),
-                  title: const Text('Apelido público no ranking'),
-                  subtitle: Text(
-                    '${user.displayAlias} · ${user.rankingVisible ? 'Visível' : 'Anônimo'}',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.edit_outlined),
-                  onTap: _busy ? null : () => _editAlias(user),
-                ),
-                const Divider(),
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 10,
-                  ),
-                  leading: const Icon(
-                    Icons.emoji_events_outlined,
-                    color: Brand.purple,
-                  ),
-                  title: const Text('Ranking e extrato de pontos'),
-                  subtitle: Text(
-                    'Saldo: ${app.wallet.availableBalance} pts · Ranking: ${app.wallet.earnedPoints} pts',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/ranking'),
-                ),
+                ],
                 if (user.role == UserRole.partner || app.myPartner != null) ...[
                   const Divider(),
                   ListTile(
@@ -232,12 +310,35 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       Icons.storefront_outlined,
                       color: Brand.purple,
                     ),
-                    title: const Text('Área da empresa parceira'),
+                    title: Text(
+                      pendingPartner
+                          ? 'Acompanhar solicitação da empresa'
+                          : 'Área da empresa parceira',
+                    ),
+                    subtitle: pendingPartner
+                        ? Text(
+                            '${app.myPartner!.companyName} · ${app.myPartner!.approvalStatus.label}',
+                            style: const TextStyle(fontSize: 12),
+                          )
+                        : null,
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => context.push('/partner'),
                   ),
                 ],
                 if (user.role == UserRole.admin) ...[
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(
+                      Icons.person_add_alt_1,
+                      color: Brand.purple,
+                    ),
+                    title: const Text('Criar conta de administrador'),
+                    subtitle: const Text(
+                      'Somente esta sessão administrativa pode iniciar esse cadastro.',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: _busy ? null : _createAdminAccount,
+                  ),
                   const Divider(),
                   ListTile(
                     contentPadding: const EdgeInsets.symmetric(
@@ -328,11 +429,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          Text(
-            'No Android e iOS usamos acessibilidade nativa (TalkBack, VoiceOver e fonte do sistema). Os widgets web Sienna e VLibras funcionam no site Next.js e têm limitações documentadas no Flutter.',
-            style: TextStyle(color: muted, fontSize: 12, height: 1.7),
-          ),
+          if (!kIsWeb) ...[
+            const SizedBox(height: 16),
+            Semantics(
+              container: true,
+              child: Card(
+                child: ListTile(
+                  leading: const Icon(
+                    Icons.accessibility_new,
+                    color: Brand.purple,
+                  ),
+                  title: const Text('VLibras no aplicativo'),
+                  subtitle: const Text(
+                    'O Widget VLibras está disponível na versão Web. No aplicativo Android/iOS, essa integração ainda não está disponível. Enquanto isso, use TalkBack (Android) ou VoiceOver (iOS).',
+                    style: TextStyle(fontSize: 12, height: 1.7),
+                  ),
+                ),
+              ),
+            ),
+          ],
           const SectionTitle('Privacidade e projeto'),
           Card(
             child: Column(

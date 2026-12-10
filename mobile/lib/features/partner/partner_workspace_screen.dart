@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/app_controller.dart';
 import '../../app/theme/app_theme.dart';
@@ -15,262 +15,220 @@ class PartnerWorkspaceScreen extends ConsumerStatefulWidget {
 
 class _PartnerWorkspaceScreenState
     extends ConsumerState<PartnerWorkspaceScreen> {
-  final _codeController = TextEditingController();
-  final _offerTitle = TextEditingController();
-  final _offerDesc = TextEditingController();
-  final _offerCost = TextEditingController(text: '40');
-  final _offerStock = TextEditingController(text: '5');
-  final _offerTerms = TextEditingController(
-    text: 'Uso presencial único mediante validação de código.',
-  );
-  final _offerA11y = TextEditingController(
-    text: 'Entrada em nível e atendimento prioritário.',
-  );
   bool _busy = false;
-  String? _validationMessage;
-
-  @override
-  void dispose() {
-    _codeController.dispose();
-    _offerTitle.dispose();
-    _offerDesc.dispose();
-    _offerCost.dispose();
-    _offerStock.dispose();
-    _offerTerms.dispose();
-    _offerA11y.dispose();
-    super.dispose();
-  }
-
-  Future<void> _validateCode() async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _validationMessage = null;
-    });
-    try {
-      final redeemed = await ref
-          .read(appControllerProvider)
-          .validateCode(_codeController.text);
-      if (!mounted) return;
-      _codeController.clear();
-      setState(
-        () => _validationMessage =
-            'Código ${redeemed.code} validado com sucesso (${redeemed.offerTitle}).',
-      );
-    } catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _busy = false);
+  Future<void> _updateReport(BarrierReport report, ReportStatus status) async {
+    var note = '';
+    final submit = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          status == ReportStatus.progress
+              ? 'Iniciar atendimento'
+              : 'Marcar como concluído',
+        ),
+        content: TextField(
+          maxLines: 3,
+          onChanged: (value) => note = value,
+          decoration: const InputDecoration(
+            labelText: 'Registro da atualização',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Salvar'),
+          ),
+        ],
+      ),
+    );
+    if (submit == true && mounted) {
+      try {
+        await ref
+            .read(appControllerProvider)
+            .updateAssignedReport(report.id, status, note);
+      } catch (e) {
+        if (mounted) showError(context, e);
+      }
     }
   }
 
-  Future<void> _createOffer() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await ref.read(appControllerProvider).saveOffer(
-        title: _offerTitle.text,
-        description: _offerDesc.text,
-        pointsCost: int.tryParse(_offerCost.text.trim()) ?? 0,
-        stockTotal: int.tryParse(_offerStock.text.trim()) ?? 0,
-        validUntil: DateTime.now().toUtc().add(const Duration(days: 45)),
-        usageTerms: _offerTerms.text,
-        accessibilityInfo: _offerA11y.text,
-      );
-      if (!mounted) return;
-      _offerTitle.clear();
-      _offerDesc.clear();
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Oferta publicada!')));
-    } catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final app = ref.watch(appControllerProvider);
+  Widget _resolutionWorkspace(AppController app) {
     final partner = app.myPartner;
-    final muted = mutedTextColor(context);
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Empresa parceira')),
-      body: PageBody(
-        children: [
-          const DemoNotice(compact: true),
-          const SizedBox(height: 16),
-          if (partner == null)
-            const EmptyMessage(
-              title: 'Nenhuma empresa vinculada.',
-              message:
-                  'O cadastro inicial de empresa parceira é feito pelo portal Web. Depois de aprovado, você também gerencia ofertas e valida códigos por aqui.',
-              icon: Icons.storefront_outlined,
-            )
-          else ...[
+    if (app.isPartnerApplicationPending && partner != null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Solicitação da empresa')),
+        body: PageBody(
+          children: [
+            const SizedBox(height: 12),
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(18),
+                padding: const EdgeInsets.all(20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      partner.companyName,
-                      style: const TextStyle(
-                        fontSize: 19,
+                    const Icon(
+                      Icons.hourglass_top_outlined,
+                      color: Brand.purple,
+                      size: 32,
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Cadastro em análise',
+                      style: TextStyle(
+                        fontSize: 20,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     Text(
-                      '${partner.publicRegionLabel} · Status: ${partner.approvalStatus.label}',
-                      style: TextStyle(color: muted),
+                      '${partner.companyName} · ${partner.publicRegionLabel}',
                     ),
-                    if (partner.reviewNote != null &&
-                        partner.reviewNote!.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        'Retorno da análise: ${partner.reviewNote!}',
-                        style: TextStyle(color: muted, fontSize: 12),
-                      ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Enquanto a equipe analisa a solicitação, as funções da empresa ficam indisponíveis. Você receberá acesso a elas após a aprovação.',
+                      style: TextStyle(height: 1.6),
+                    ),
+                    if (partner.reviewNote?.isNotEmpty == true) ...[
+                      const SizedBox(height: 12),
+                      Text('Observação: ${partner.reviewNote}'),
                     ],
                   ],
                 ),
               ),
             ),
-            if (partner.approvalStatus == PartnerApprovalStatus.approved) ...[
-              const SectionTitle('Validar código de resgate'),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextField(
-                        controller: _codeController,
-                        textCapitalization: TextCapitalization.characters,
-                        decoration: const InputDecoration(
-                          labelText: 'Código do comprovante',
-                          hintText: 'Ex.: PC-AB12CD',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        onPressed: _busy ? null : _validateCode,
-                        icon: const Icon(Icons.qr_code_scanner),
-                        label: const Text('Validar código uma única vez'),
-                      ),
-                      if (_validationMessage != null) ...[
-                        const SizedBox(height: 12),
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            _validationMessage!,
-                            style: const TextStyle(
-                              color: Color(0xFF1C5239),
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+          ],
+        ),
+      );
+    }
+    if (app.user?.role != UserRole.partner ||
+        partner == null ||
+        partner.approvalStatus != PartnerApprovalStatus.approved) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Empresa')),
+        body: const PageBody(
+          children: [
+            EmptyMessage(
+              title: 'Acesso indisponível',
+              message:
+                  'A área de empresa fica disponível após a aprovação do cadastro.',
+              icon: Icons.lock_outline,
+            ),
+          ],
+        ),
+      );
+    }
+    final reports = app.reports
+        .where((r) => r.assignedPartnerId == partner.id)
+        .toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Barreiras atribuídas')),
+      body: PageBody(
+        children: [
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.storefront_outlined),
+              title: Text(partner.companyName),
+              subtitle: Text(
+                'Saldo: ${app.wallet.availableBalance} pts · ${app.transactions.length} lançamentos',
               ),
-              const SectionTitle('Nova oferta resgatável'),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextField(
-                        controller: _offerTitle,
-                        decoration: const InputDecoration(
-                          labelText: 'Título do serviço *',
+            ),
+          ),
+          const SectionTitle('Ocorrências da empresa'),
+          if (reports.isEmpty)
+            const EmptyMessage(
+              title: 'Nenhuma barreira atribuída',
+              message:
+                  'Quando a administração encaminhar uma ocorrência, ela aparecerá aqui.',
+              icon: Icons.task_alt_outlined,
+            ),
+          for (final report in reports)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      report.title,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 17,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${report.displayLocation(app.user)} · ${report.status.label}',
+                    ),
+                    const SizedBox(height: 8),
+                    Text(report.description),
+                    if (report.exactLocationDetail?.isNotEmpty == true)
+                      Text('Detalhe: ${report.exactLocationDetail}'),
+                    if (report.photoPath != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: RemoteEvidencePhoto(report.photoPath!),
+                      ),
+                    const SizedBox(height: 12),
+                    for (final update in report.updates)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(update.note),
+                        subtitle: Text(
+                          '${update.status.label} · ${update.at.toLocal()}',
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _offerDesc,
-                        decoration: const InputDecoration(
-                          labelText: 'Descrição *',
-                        ),
-                        maxLines: 2,
-                      ),
-                      const SizedBox(height: 12),
+                    if (report.status != ReportStatus.resolved)
                       Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
+                        spacing: 8,
                         children: [
-                          SizedBox(
-                            width: 140,
-                            child: TextField(
-                              controller: _offerCost,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Custo (pts)',
-                              ),
-                            ),
+                          OutlinedButton(
+                            onPressed: _busy
+                                ? null
+                                : () => _updateReport(
+                                    report,
+                                    ReportStatus.progress,
+                                  ),
+                            child: const Text('Em andamento'),
                           ),
-                          SizedBox(
-                            width: 140,
-                            child: TextField(
-                              controller: _offerStock,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Disponibilidade',
-                              ),
-                            ),
+                          FilledButton(
+                            onPressed: _busy
+                                ? null
+                                : () => _updateReport(
+                                    report,
+                                    ReportStatus.resolved,
+                                  ),
+                            child: const Text('Concluído'),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _offerTerms,
-                        decoration: const InputDecoration(
-                          labelText: 'Condições de uso *',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _offerA11y,
-                        decoration: const InputDecoration(
-                          labelText: 'Acessibilidade do atendimento *',
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      FilledButton(
-                        onPressed: _busy ? null : _createOffer,
-                        child: const Text('Publicar oferta'),
-                      ),
-                    ],
-                  ),
+                  ],
                 ),
               ),
-              const SectionTitle('Minhas ofertas'),
-              for (final o in app.myPartnerOffers)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Card(
-                    child: ListTile(
-                      title: Text(
-                        o.title,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Text(
-                        '${o.pointsCost} pts · Estoque: ${o.stockRemaining}/${o.stockTotal}',
-                        style: TextStyle(color: muted),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ],
+            ),
+          const SectionTitle('Extrato de pontos da empresa'),
+          for (final tx in app.transactions)
+            ListTile(
+              title: Text(tx.note),
+              trailing: Text('${tx.amount > 0 ? '+' : ''}${tx.amount} pts'),
+            ),
         ],
       ),
     );
+  }
+
+  @override
+  void dispose() {
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = ref.watch(appControllerProvider);
+    return _resolutionWorkspace(app);
   }
 }

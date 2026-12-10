@@ -16,7 +16,9 @@ final repositoryProvider = Provider<CommunityRepository>(
       : DemoRepository(PreferencesStore()),
 );
 final photoServiceProvider = Provider<PhotoService>((ref) => PhotoService());
-final osmServiceProvider = Provider<OsmPlaceService>((ref) => OsmPlaceService());
+final osmServiceProvider = Provider<OsmPlaceService>(
+  (ref) => OsmPlaceService(),
+);
 final appControllerProvider = ChangeNotifierProvider<AppController>(
   (ref) => AppController(ref.watch(repositoryProvider))..initialize(),
 );
@@ -38,8 +40,14 @@ class AppController extends ChangeNotifier {
   List<PartnerOffer> myPartnerOffers = [];
   List<ServiceRedemption> myPartnerRedemptions = [];
   List<PartnerCompany> adminPartners = [];
+  List<PartnerOffer> adminRewards = [];
+  List<ServiceRedemption> adminRedemptions = [];
   AccessibilityPreferences preferences = const AccessibilityPreferences();
   bool _disposed = false;
+
+  bool get isPartnerApplicationPending =>
+      user?.role == UserRole.user &&
+      myPartner?.approvalStatus == PartnerApprovalStatus.pending;
 
   void _changed() {
     if (!_disposed) notifyListeners();
@@ -78,6 +86,8 @@ class AppController extends ChangeNotifier {
       myPartnerOffers = [];
       myPartnerRedemptions = [];
       adminPartners = [];
+      adminRewards = [];
+      adminRedemptions = [];
       return;
     }
     reports = await repository.listReports();
@@ -86,20 +96,20 @@ class AppController extends ChangeNotifier {
     transactions = await repository.listPointTransactions();
     leaderboard = await repository.getLeaderboard();
     catalog = await repository.listActiveCatalog();
-    redemptions = await repository.listMyRedemptions();
+    redemptions = user!.role == UserRole.admin
+        ? []
+        : await repository.listMyRedemptions();
     myPartner = await repository.getMyPartnerApplication();
-    if (myPartner != null &&
-        myPartner!.approvalStatus == PartnerApprovalStatus.approved) {
-      myPartnerOffers = await repository.listMyPartnerOffers();
-      myPartnerRedemptions = await repository.listMyPartnerRedemptions();
-    } else {
-      myPartnerOffers = [];
-      myPartnerRedemptions = [];
-    }
+    myPartnerOffers = [];
+    myPartnerRedemptions = [];
     if (user!.role == UserRole.admin) {
       adminPartners = await repository.listAllPartnersForAdmin();
+      adminRewards = await repository.listOrganizationRewards();
+      adminRedemptions = await repository.listAllRedemptionsForAdmin();
     } else {
       adminPartners = [];
+      adminRewards = [];
+      adminRedemptions = [];
     }
   }
 
@@ -115,6 +125,90 @@ class AppController extends ChangeNotifier {
     preferences = await repository.getPreferences();
     await _reload();
     _changed();
+  }
+
+  Future<void> registerPartner({
+    required String name,
+    required String email,
+    required String password,
+    required String companyName,
+    required String documentId,
+    required String city,
+    required String commercialContact,
+    required String accessibilitySummary,
+  }) async {
+    final created = await repository.signUpPartner(
+      name: name,
+      email: email,
+      password: password,
+      companyName: companyName,
+      documentId: documentId,
+      city: city,
+      commercialContact: commercialContact,
+      accessibilitySummary: accessibilitySummary,
+    );
+    user = created ?? await repository.currentUser();
+    try {
+      if (user != null) preferences = await repository.getPreferences();
+      await _reload();
+      if (created != null && !isPartnerApplicationPending) {
+        throw const AppFailure(
+          'A conta foi criada, mas a solicitação de empresa não foi encontrada.',
+        );
+      }
+    } catch (error) {
+      if (created == null) rethrow;
+      Object? signOutError;
+      try {
+        await repository.signOut();
+      } catch (failure) {
+        signOutError = failure;
+      }
+      user = null;
+      preferences = const AccessibilityPreferences();
+      await _reload();
+      _changed();
+      throw AppFailure(
+        'A conta foi criada, mas não foi possível carregar a solicitação da empresa. Entre com o e-mail e a senha; não tente cadastrar novamente. Detalhes: $error${signOutError == null ? '' : ' Falha ao encerrar a sessão: $signOutError'}',
+      );
+    }
+    _changed();
+  }
+
+  Future<void> createAdminAccount(
+    String name,
+    String email,
+    String password,
+  ) async {
+    if (user?.role != UserRole.admin)
+      throw const AppFailure(
+        'Somente administradores podem criar outra conta administrativa.',
+      );
+    await repository.createAdminAccount(name, email, password);
+    await _reload();
+    _changed();
+  }
+
+  Future<PartnerCompany> submitPartnerApplication({
+    required String companyName,
+    required String documentId,
+    required String city,
+    required String commercialContact,
+    required String responsibleName,
+    required String accessibilitySummary,
+  }) async {
+    final result = await repository.submitPartnerApplication(
+      companyName: companyName,
+      documentId: documentId,
+      city: city,
+      neighborhood: '',
+      commercialContact: commercialContact,
+      responsibleName: responsibleName,
+      accessibilitySummary: accessibilitySummary,
+    );
+    await _reload();
+    _changed();
+    return result;
   }
 
   Future<void> logout() async {
@@ -141,6 +235,32 @@ class AppController extends ChangeNotifier {
     return report;
   }
 
+  Future<void> updateOwnPendingReport(
+    String id,
+    NewReport report, {
+    required bool removePhoto,
+  }) async {
+    await repository.updateOwnPendingReport(
+      id,
+      report,
+      removePhoto: removePhoto,
+    );
+    await _reload();
+    _changed();
+  }
+
+  Future<void> deleteOwnPendingReport(String id) async {
+    await repository.deleteOwnPendingReport(id);
+    await _reload();
+    _changed();
+  }
+
+  Future<void> setReportPriority(String id, ReportPriority priority) async {
+    await repository.setReportPriority(id, priority);
+    await _reload();
+    _changed();
+  }
+
   Future<BarrierReport> moderate({
     required String reportId,
     required ModerationStatus moderationStatus,
@@ -160,13 +280,45 @@ class AppController extends ChangeNotifier {
     return updated;
   }
 
+  Future<void> assignReport(String reportId, String partnerId) async {
+    await repository.assignReport(reportId, partnerId);
+    await _reload();
+    _changed();
+  }
+
+  Future<void> updateAssignedReport(
+    String reportId,
+    ReportStatus status,
+    String note,
+  ) async {
+    await repository.updateAssignedReport(reportId, status, note);
+    await _reload();
+    _changed();
+  }
+
+  Future<bool> validateResolution(String reportId) async {
+    final credited = await repository.validateResolution(reportId);
+    await _reload();
+    _changed();
+    return credited;
+  }
+
   Future<void> setPointsPerReport(int points) async {
     await repository.updatePointsPerReport(points);
     await _reload();
     _changed();
   }
 
-  Future<ServiceRedemption> redeem(String offerId, String idempotencyKey) async {
+  Future<void> setPointsPerResolution(int points) async {
+    await repository.updatePointsPerResolution(points);
+    await _reload();
+    _changed();
+  }
+
+  Future<ServiceRedemption> redeem(
+    String offerId,
+    String idempotencyKey,
+  ) async {
     final redemption = await repository.redeemOffer(
       offerId: offerId,
       idempotencyKey: idempotencyKey,
@@ -229,6 +381,43 @@ class AppController extends ChangeNotifier {
     await _reload();
     _changed();
     return saved;
+  }
+
+  Future<PartnerOffer> saveOrganizationReward({
+    String? offerId,
+    required String partnerId,
+    required RewardAudience audience,
+    required String title,
+    required String description,
+    required int pointsCost,
+    required int stockTotal,
+    required DateTime validUntil,
+    required String usageTerms,
+    required String accessibilityInfo,
+    required bool isActive,
+  }) async {
+    final offer = await repository.saveOrganizationReward(
+      offerId: offerId,
+      partnerId: partnerId,
+      audience: audience,
+      title: title,
+      description: description,
+      pointsCost: pointsCost,
+      stockTotal: stockTotal,
+      validUntil: validUntil,
+      usageTerms: usageTerms,
+      accessibilityInfo: accessibilityInfo,
+      isActive: isActive,
+    );
+    await _reload();
+    _changed();
+    return offer;
+  }
+
+  Future<void> deleteOrganizationReward(String offerId) async {
+    await repository.deleteOrganizationReward(offerId);
+    await _reload();
+    _changed();
   }
 
   Future<ServiceRedemption> validateCode(String code) async {

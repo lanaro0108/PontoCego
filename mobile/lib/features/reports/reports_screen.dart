@@ -40,13 +40,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
   Widget build(BuildContext context) {
     final app = ref.watch(appControllerProvider);
     if (app.user == null) return const SizedBox.shrink();
+    final canCreate =
+        app.user!.role == UserRole.user && !app.isPartnerApplicationPending;
+    final showMine = widget.mine && canCreate;
     final results = ReportFilter(
       query: _search.text,
       status: _status,
       moderationStatus: _moderationStatus,
       category: _category,
       locationId: _location,
-      authorId: widget.mine ? app.user!.id : null,
+      authorId: showMine ? app.user!.id : null,
     ).apply(app.reports, viewer: app.user);
     final filtered =
         _search.text.isNotEmpty ||
@@ -58,19 +61,20 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.mine ? 'Meus relatos' : 'Ocorrências'),
+        title: Text(showMine ? 'Meus relatos' : 'Ocorrências'),
         actions: [
-          IconButton(
-            tooltip: 'Registrar barreira',
-            onPressed: () => context.push('/new'),
-            icon: const Icon(Icons.add),
-          ),
+          if (canCreate)
+            IconButton(
+              tooltip: 'Registrar barreira',
+              onPressed: () => context.push('/new'),
+              icon: const Icon(Icons.add),
+            ),
         ],
       ),
       body: PageBody(
         children: [
           Text(
-            widget.mine
+            showMine
                 ? 'Acompanhe a validação e os pontos de cada contribuição.'
                 : 'Ocorrências comunitárias com privacidade preservada.',
             style: TextStyle(color: muted, height: 1.7),
@@ -117,7 +121,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 ),
             ],
           ),
-          if (widget.mine || app.user!.role == UserRole.admin) ...[
+          if (showMine || app.user!.role == UserRole.admin) ...[
             const SizedBox(height: 12),
             DropdownButtonFormField<ModerationStatus>(
               initialValue: _moderationStatus,
@@ -201,14 +205,24 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
             EmptyMessage(
               title: filtered
                   ? 'Nenhum relato com esses filtros.'
-                  : widget.mine
+                  : showMine
                   ? 'Seu primeiro olhar pode mudar algo.'
                   : 'Ainda não há relatos.',
               message: filtered
                   ? 'Tente buscar outro termo ou remova os filtros.'
-                  : 'Registre uma barreira para iniciar seu acompanhamento.',
-              action: filtered ? 'Limpar filtros' : 'Registrar barreira',
-              onAction: filtered ? _clear : () => context.push('/new'),
+                  : canCreate
+                  ? 'Registre uma barreira para iniciar seu acompanhamento.'
+                  : 'As ocorrências aprovadas aparecerão aqui.',
+              action: filtered
+                  ? 'Limpar filtros'
+                  : canCreate
+                  ? 'Registrar barreira'
+                  : null,
+              onAction: filtered
+                  ? _clear
+                  : canCreate
+                  ? () => context.push('/new')
+                  : null,
             )
           else
             ...results.map((r) => ReportCard(r, viewer: app.user)),

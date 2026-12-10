@@ -45,6 +45,16 @@ enum ReportStatus {
   final String label;
 }
 
+enum ReportPriority {
+  low('Baixa'),
+  normal('Normal'),
+  high('Alta'),
+  urgent('Urgente');
+
+  const ReportPriority(this.label);
+  final String label;
+}
+
 enum Category {
   mobility('Mobilidade'),
   signage('Sinalização'),
@@ -57,6 +67,7 @@ enum Category {
 }
 
 enum PointTransactionType {
+  creditResolution('Credit for resolved barrier'),
   creditReport('Crédito por relato aprovado'),
   debitRedemption('Resgate de serviço'),
   refundRedemption('Estorno de resgate');
@@ -73,6 +84,8 @@ enum PartnerApprovalStatus {
   const PartnerApprovalStatus(this.label);
   final String label;
 }
+
+enum RewardAudience { community, partner }
 
 enum RedemptionStatus {
   active('Ativo'),
@@ -94,12 +107,14 @@ class CommunityUser {
     this.rankingVisible = true,
     this.role = UserRole.user,
     this.organizationName = demoOrganizationName,
+    this.partnerCompanyId,
   });
 
   final String id, name, email, organizationId, organizationName;
   final String? publicAlias;
   final bool rankingVisible;
   final UserRole role;
+  final String? partnerCompanyId;
 
   String get displayAlias {
     final alias = publicAlias?.trim();
@@ -118,6 +133,7 @@ class CommunityUser {
     'role': role.name,
     'organizationId': organizationId,
     'organizationName': organizationName,
+    'partnerCompanyId': partnerCompanyId,
   };
 
   factory CommunityUser.fromJson(Map<String, dynamic> json) => CommunityUser(
@@ -133,6 +149,7 @@ class CommunityUser {
     organizationId: json['organizationId'] as String? ?? demoOrganizationId,
     organizationName:
         json['organizationName'] as String? ?? demoOrganizationName,
+    partnerCompanyId: json['partnerCompanyId'] as String?,
   );
 }
 
@@ -257,7 +274,8 @@ const demoLocations = [
     'Belo Horizonte · Centro',
     'Praça Sete de Setembro (OpenStreetMap)',
     osmPlaceId: 'osm-node-praca-sete-bh',
-    osmDisplayName: 'Praça Sete de Setembro, Centro, Belo Horizonte, MG, Brasil',
+    osmDisplayName:
+        'Praça Sete de Setembro, Centro, Belo Horizonte, MG, Brasil',
     city: 'Belo Horizonte',
     neighborhood: 'Centro',
     latitude: -19.91905,
@@ -270,19 +288,23 @@ class ReportUpdate {
     required this.status,
     required this.note,
     required this.at,
+    this.actorId,
   });
   final ReportStatus status;
   final String note;
   final DateTime at;
+  final String? actorId;
   Map<String, dynamic> toJson() => {
     'status': status.name,
     'note': note,
     'at': at.toUtc().toIso8601String(),
+    'actorId': actorId,
   };
   factory ReportUpdate.fromJson(Map<String, dynamic> j) => ReportUpdate(
     status: ReportStatus.values.byName(j['status'] as String),
     note: j['note'] as String,
     at: DateTime.parse(j['at'] as String),
+    actorId: j['actorId'] as String?,
   );
 }
 
@@ -305,9 +327,13 @@ class BarrierReport {
     this.publicAreaLabel = 'Área urbana pública',
     this.exactLocationDetail,
     this.isOwn,
+    this.isAssignedToViewer = false,
     this.photoBase64,
     this.photoPath,
     this.locationSnapshot,
+    this.assignedPartnerId,
+    this.resolutionValidated = false,
+    this.priority = ReportPriority.normal,
   });
 
   final String id, organizationId, authorId, locationId, title, description;
@@ -318,14 +344,18 @@ class BarrierReport {
   final String? moderationNote, duplicateOfReportId, exactLocationDetail;
   final String publicAreaLabel;
   final bool? isOwn;
+  final bool isAssignedToViewer;
   final DateTime createdAt;
   final List<ReportUpdate> updates;
   final String? photoBase64, photoPath;
   final Location? locationSnapshot;
+  final String? assignedPartnerId;
+  final bool resolutionValidated;
+  final ReportPriority priority;
 
   bool canViewPrivateDetails(CommunityUser? viewer) {
     if (viewer == null) return false;
-    if (isOwn == true) return true;
+    if (isOwn == true || isAssignedToViewer) return true;
     return viewer.id == authorId || viewer.role == UserRole.admin;
   }
 
@@ -367,6 +397,10 @@ class BarrierReport {
     'photoBase64': photoBase64,
     'photoPath': photoPath,
     'locationSnapshot': locationSnapshot?.toJson(),
+    'assignedPartnerId': assignedPartnerId,
+    'resolutionValidated': resolutionValidated,
+    'priority': priority.name,
+    'isAssignedToViewer': isAssignedToViewer,
   };
 
   factory BarrierReport.fromJson(Map<String, dynamic> j) => BarrierReport(
@@ -382,7 +416,8 @@ class BarrierReport {
       (m) => m.name == j['moderationStatus'],
       orElse: () => ModerationStatus.pending,
     ),
-    expectedPoints: (j['expectedPoints'] as num?)?.toInt() ?? defaultPointsPerReport,
+    expectedPoints:
+        (j['expectedPoints'] as num?)?.toInt() ?? defaultPointsPerReport,
     moderationNote: j['moderationNote'] as String?,
     duplicateOfReportId: j['duplicateOfReportId'] as String?,
     publicAreaLabel: j['publicAreaLabel'] as String? ?? 'Área urbana pública',
@@ -398,6 +433,13 @@ class BarrierReport {
             Map<String, dynamic>.from(j['locationSnapshot'] as Map),
           )
         : null,
+    assignedPartnerId: j['assignedPartnerId'] as String?,
+    resolutionValidated: j['resolutionValidated'] == true,
+    priority: ReportPriority.values.firstWhere(
+      (p) => p.name == j['priority'],
+      orElse: () => ReportPriority.normal,
+    ),
+    isAssignedToViewer: j['isAssignedToViewer'] == true,
   );
 }
 
@@ -447,17 +489,16 @@ class PointTransaction {
     'createdAt': createdAt.toUtc().toIso8601String(),
   };
 
-  factory PointTransaction.fromJson(Map<String, dynamic> j) =>
-      PointTransaction(
-        id: j['id'] as String,
-        userId: j['userId'] as String,
-        type: PointTransactionType.values.byName(j['type'] as String),
-        amount: (j['amount'] as num).toInt(),
-        reportId: j['reportId'] as String?,
-        redemptionId: j['redemptionId'] as String?,
-        note: j['note'] as String,
-        createdAt: DateTime.parse(j['createdAt'] as String),
-      );
+  factory PointTransaction.fromJson(Map<String, dynamic> j) => PointTransaction(
+    id: j['id'] as String,
+    userId: j['userId'] as String,
+    type: PointTransactionType.values.byName(j['type'] as String),
+    amount: (j['amount'] as num).toInt(),
+    reportId: j['reportId'] as String?,
+    redemptionId: j['redemptionId'] as String?,
+    note: j['note'] as String,
+    createdAt: DateTime.parse(j['createdAt'] as String),
+  );
 }
 
 class LeaderboardEntry {
@@ -485,6 +526,7 @@ class UserWallet {
     this.rankPosition,
     this.approvedReportsCount = 0,
     this.pointsPerApprovedReport = defaultPointsPerReport,
+    this.pointsPerResolvedReport = defaultPointsPerReport,
   });
 
   final int availableBalance;
@@ -494,6 +536,7 @@ class UserWallet {
   final int? rankPosition;
   final int approvedReportsCount;
   final int pointsPerApprovedReport;
+  final int pointsPerResolvedReport;
 }
 
 class PartnerCompany {
@@ -556,7 +599,8 @@ class PartnerCompany {
     documentId: j['documentId'] as String,
     city: j['city'] as String,
     neighborhood: j['neighborhood'] as String? ?? '',
-    publicRegionLabel: j['publicRegionLabel'] as String? ?? (j['city'] as String),
+    publicRegionLabel:
+        j['publicRegionLabel'] as String? ?? (j['city'] as String),
     osmPlaceId: j['osmPlaceId'] as String?,
     commercialContact: j['commercialContact'] as String,
     responsibleName: j['responsibleName'] as String,
@@ -587,6 +631,7 @@ class PartnerOffer {
     required this.usageTerms,
     required this.accessibilityInfo,
     required this.isActive,
+    this.audience = RewardAudience.community,
   });
 
   final String id,
@@ -602,9 +647,12 @@ class PartnerOffer {
   final int pointsCost, stockTotal, stockRemaining;
   final DateTime validUntil;
   final bool isActive;
+  final RewardAudience audience;
 
   bool get isAvailable =>
-      isActive && stockRemaining > 0 && validUntil.isAfter(DateTime.now().toUtc());
+      isActive &&
+      stockRemaining > 0 &&
+      validUntil.isAfter(DateTime.now().toUtc());
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -622,6 +670,7 @@ class PartnerOffer {
     'usageTerms': usageTerms,
     'accessibilityInfo': accessibilityInfo,
     'isActive': isActive,
+    'audience': audience.name,
   };
 
   factory PartnerOffer.fromJson(Map<String, dynamic> j) => PartnerOffer(
@@ -641,6 +690,10 @@ class PartnerOffer {
     usageTerms: j['usageTerms'] as String,
     accessibilityInfo: j['accessibilityInfo'] as String,
     isActive: j['isActive'] != false,
+    audience: RewardAudience.values.firstWhere(
+      (a) => a.name == j['audience'],
+      orElse: () => RewardAudience.community,
+    ),
   );
 }
 

@@ -24,6 +24,38 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
     super.dispose();
   }
 
+  Future<void> _editPending(BarrierReport report) async {
+    await context.push<void>('/reports/${report.id}/edit');
+  }
+
+  Future<void> _deletePending(BarrierReport report) async {
+    final delete = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Excluir relato?'),
+        content: const Text('Esta ação remove o relato pendente e sua foto.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (delete == true && mounted) {
+      try {
+        await ref.read(appControllerProvider).deleteOwnPendingReport(report.id);
+        if (mounted) context.go('/mine');
+      } catch (e) {
+        if (mounted) showError(context, e);
+      }
+    }
+  }
+
   Future<void> _moderate(
     BarrierReport report,
     ModerationStatus modStatus, {
@@ -33,24 +65,37 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await ref.read(appControllerProvider).moderate(
-        reportId: report.id,
-        moderationStatus: modStatus,
-        note: _noteController.text,
-        duplicateOfReportId: duplicateOfId,
-        resolutionStatus: resolutionStatus,
-      );
+      await ref
+          .read(appControllerProvider)
+          .moderate(
+            reportId: report.id,
+            moderationStatus: modStatus,
+            note: _noteController.text,
+            duplicateOfReportId: duplicateOfId,
+            resolutionStatus: resolutionStatus,
+          );
       if (!mounted) return;
       _noteController.clear();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Relato atualizado: ${modStatus.label}.'),
-        ),
+        SnackBar(content: Text('Relato atualizado: ${modStatus.label}.')),
       );
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _setPriority(
+    BarrierReport report,
+    ReportPriority priority,
+  ) async {
+    try {
+      await ref
+          .read(appControllerProvider)
+          .setReportPriority(report.id, priority);
+    } catch (e) {
+      if (mounted) showError(context, e);
     }
   }
 
@@ -172,7 +217,8 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
                   ),
                 ],
                 if (isPrivateVisible &&
-                    (report.photoBase64 != null || report.photoPath != null)) ...[
+                    (report.photoBase64 != null ||
+                        report.photoPath != null)) ...[
                   const SectionTitle('Foto privada do relato'),
                   if (report.photoBase64 != null)
                     EvidencePhoto(report.photoBase64!),
@@ -185,7 +231,42 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
                       padding: const EdgeInsets.all(14),
                       child: Text(
                         'Por privacidade, fotos anexadas e localização exata ficam restritas ao autor e à moderação.',
-                        style: TextStyle(fontSize: 12, color: muted, height: 1.6),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: muted,
+                          height: 1.6,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                if (viewer?.role == UserRole.user &&
+                    viewer?.id == report.authorId &&
+                    report.moderationStatus == ModerationStatus.pending &&
+                    report.status == ReportStatus.open &&
+                    report.assignedPartnerId == null &&
+                    !report.resolutionValidated) ...[
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () => _editPending(report),
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('Editar enquanto pendente'),
+                          ),
+                          TextButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () => _deletePending(report),
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('Excluir relato'),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -198,6 +279,25 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          DropdownButtonFormField<ReportPriority>(
+                            initialValue: report.priority,
+                            decoration: const InputDecoration(
+                              labelText: 'Prioridade',
+                            ),
+                            items: [
+                              for (final p in ReportPriority.values)
+                                DropdownMenuItem(
+                                  value: p,
+                                  child: Text(p.label),
+                                ),
+                            ],
+                            onChanged: _busy
+                                ? null
+                                : (p) {
+                                    if (p != null) _setPriority(report, p);
+                                  },
+                          ),
+                          const SizedBox(height: 10),
                           TextField(
                             controller: _noteController,
                             enabled: !_busy,
@@ -326,7 +426,10 @@ class _ReportDetailScreenState extends ConsumerState<ReportDetailScreen> {
                                   const SizedBox(height: 8),
                                   Text(
                                     displayDate(update.at),
-                                    style: TextStyle(fontSize: 10, color: muted),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: muted,
+                                    ),
                                   ),
                                 ],
                               ),
